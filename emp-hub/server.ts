@@ -6,7 +6,8 @@
 //   - GET /: the last good payload, never a blank or error page. It always says when it was observed; past STALE_AFTER seconds (default 900, 15 minutes)
 //     it says "Last seen <time>" in a status notice above the content. No payload yet = "Last seen: never". A stored payload that fails to render serves the
 //     notice page (200).
-//   - Every response carries Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'. The page loads no script, font or image.
+//   - HEAD / answers like GET / without a body.
+//   - Every response carries X-Content-Type-Options: nosniff and Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'. The page loads no script, font or image.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { empHubProblems } from "./vendor/schema-check.ts";
 import { page } from "./render.ts";
@@ -21,7 +22,7 @@ const treePath = (c: Config) => `${c.state}/tree.json`;
 const readTree = (c: Config): any | null => { try { return JSON.parse(readFileSync(treePath(c), "utf8")); } catch { return null; } };
 const observedOf = (t: any): string | null => (typeof t?.observedAt === "string" ? t.observedAt : null);
 const CSP = "default-src 'none'; style-src 'unsafe-inline'";
-const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP } });
+const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" } });
 // one log line for a refused write: the login seen, control characters stripped, 80 characters at most
 const seen = (v: string | null) => (v === null ? "(none)" : v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 80));
 
@@ -69,8 +70,11 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     renameSync(`${treePath(c)}.tmp`, treePath(c));
     return text("stored\n");
   }
-  if ((pathname === "/" || pathname === "/index.html") && req.method === "GET") {
-    return new Response(render(readTree(c), c.now(), c.staleAfter), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP } });
+  if ((pathname === "/" || pathname === "/index.html") && (req.method === "GET" || req.method === "HEAD")) {
+    const html = render(readTree(c), c.now(), c.staleAfter);
+    const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" };
+    // HEAD answers like GET, without the body (content-length says how long the body would be)
+    return req.method === "HEAD" ? new Response(null, { headers: { ...headers, "content-length": String(Buffer.byteLength(html)) } }) : new Response(html, { headers });
   }
   return text("not found\n", 404);
 };

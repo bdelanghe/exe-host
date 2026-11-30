@@ -2,33 +2,35 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/bdelanghe/home/programs/emp-hub/emp-hub.schema.json",
   "title": "emp-hub payload",
-  "description": "The body of PUT https://emp-hub.tail556f5b.ts.net/tree, built by programs/emp-hub/collect.ts on phobos from live git and facto reads. The host (bdelanghe/exe-host emp-hub/) renders its page from this and nothing else. Closed: every object lists exactly its fields. observedAt is when the collector ran; the host says 'last seen' when it is older than its budget.",
+  "description": "The body of PUT https://emp-hub.tail556f5b.ts.net/tree, built by programs/emp-hub/collect.ts on phobos from live git and facto reads. The host (bdelanghe/exe-host emp-hub/) renders its page from this and nothing else. Closed: every object lists exactly its fields. Bounded: at most 500 repositories, 2000 branches per list, 2000 characters per string. observedAt is when the collector ran; the host says 'last seen' when it is older than its budget.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "observedAt", "host", "root", "wipBranch", "authorRule", "repos", "notRepos", "goals", "links"],
   "properties": {
     "schema": { "enum": ["emp-hub/1"] },
     "observedAt": { "$ref": "#/$defs/instant" },
-    "host": { "type": "string", "minLength": 1 },
-    "root": { "type": "string", "minLength": 1 },
-    "wipBranch": { "type": "string", "minLength": 1 },
-    "authorRule": { "type": "string", "minLength": 1 },
-    "repos": { "type": "array", "items": { "$ref": "#/$defs/repo" } },
-    "notRepos": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "host": { "$ref": "#/$defs/text" },
+    "root": { "$ref": "#/$defs/text" },
+    "wipBranch": { "$ref": "#/$defs/text" },
+    "authorRule": { "$ref": "#/$defs/text" },
+    "repos": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/repo" } },
+    "notRepos": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/text" } },
     "goals": { "$ref": "#/$defs/goals" },
-    "links": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/link" } }
+    "links": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/link" } }
   },
   "$defs": {
-    "instant": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "instant": { "type": "string", "maxLength": 64, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" },
+    "status": { "enum": ["blocked", "dirty", "needs-rebase", "extra-branches", "ahead", "no-wip", "clean"] },
     "count": { "type": "integer", "minimum": 0 },
     "maybeCount": { "type": ["integer", "null"], "minimum": 0 },
-    "maybeString": { "type": ["string", "null"] },
-    "url": { "type": "string", "pattern": "^https?://[^\\s]+$" },
+    "maybeString": { "type": ["string", "null"], "maxLength": 2000 },
+    "url": { "type": "string", "maxLength": 2000, "pattern": "^https?://[^\\s]+$" },
     "link": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "url", "note"],
-      "properties": { "name": { "type": "string", "minLength": 1 }, "url": { "$ref": "#/$defs/url" }, "note": { "type": "string" } }
+      "properties": { "name": { "$ref": "#/$defs/text" }, "url": { "$ref": "#/$defs/url" }, "note": { "type": "string", "maxLength": 2000 } }
     },
     "wip": {
       "description": "wip/bdelanghe: whether it exists locally and on origin (the remote-tracking ref as of the last fetch), and its distance from origin/<default branch> and from origin/wip/bdelanghe. null = not computable (no such branch or no origin).",
@@ -49,9 +51,9 @@
       "additionalProperties": false,
       "required": ["path", "branch", "head", "uncommitted", "missing"],
       "properties": {
-        "path": { "type": "string", "minLength": 1 },
+        "path": { "$ref": "#/$defs/text" },
         "branch": { "$ref": "#/$defs/maybeString" },
-        "head": { "type": "string" },
+        "head": { "type": "string", "maxLength": 2000 },
         "uncommitted": { "$ref": "#/$defs/maybeCount" },
         "missing": { "type": "boolean" }
       }
@@ -59,21 +61,25 @@
     "repo": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "path", "github", "defaultBranch", "branch", "head", "lastCommit", "wip", "uncommitted", "otherLocalBranches", "otherRemoteBranchesByBobby", "worktrees", "problems"],
+      "required": ["name", "path", "github", "defaultBranch", "branch", "head", "lastCommit", "wip", "uncommitted", "otherLocalBranches", "otherRemoteBranchesByBobby", "worktrees", "problems", "cake", "status", "reasons", "blockedBy"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "github": { "type": ["string", "null"] },
-        "defaultBranch": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/text" },
+        "path": { "$ref": "#/$defs/text" },
+        "github": { "$ref": "#/$defs/maybeString" },
+        "defaultBranch": { "$ref": "#/$defs/text" },
         "branch": { "$ref": "#/$defs/maybeString" },
         "head": { "$ref": "#/$defs/maybeString" },
-        "lastCommit": { "type": ["string", "null"] },
+        "lastCommit": { "$ref": "#/$defs/maybeString" },
         "wip": { "$ref": "#/$defs/wip" },
-        "uncommitted": { "$ref": "#/$defs/count" },
-        "otherLocalBranches": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "otherRemoteBranchesByBobby": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "worktrees": { "type": "array", "items": { "$ref": "#/$defs/worktree" } },
-        "problems": { "type": "array", "items": { "type": "string" } }
+        "uncommitted": { "description": "Changed and untracked files; null when git status timed out or failed (a problems entry then says so).", "$ref": "#/$defs/maybeCount" },
+        "otherLocalBranches": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/text" } },
+        "otherRemoteBranchesByBobby": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/text" } },
+        "worktrees": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/worktree" } },
+        "problems": { "type": "array", "maxItems": 2000, "items": { "type": "string", "maxLength": 2000 } },
+        "cake": { "description": "Whether the checkout holds a cake plan, cake's default plan file cake/slice/pr.toml.", "type": "boolean" },
+        "status": { "description": "The one derived status word: the first of reasons.", "$ref": "#/$defs/status" },
+        "reasons": { "description": "Every status that applies, in the order blocked, dirty, needs-rebase, extra-branches, ahead, no-wip; clean only when none other does.", "type": "array", "minItems": 1, "maxItems": 7, "items": { "$ref": "#/$defs/status" } },
+        "blockedBy": { "description": "The next text of the blocked facto Goal(s) naming this repository; null unless status is blocked.", "$ref": "#/$defs/maybeString" }
       }
     },
     "goal": {
@@ -81,15 +87,15 @@
       "additionalProperties": false,
       "required": ["id", "name", "status", "account", "owner", "next", "doc", "observedAt", "why"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "name": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/text" },
+        "name": { "$ref": "#/$defs/text" },
         "status": { "$ref": "#/$defs/maybeString" },
         "account": { "$ref": "#/$defs/maybeString" },
         "owner": { "$ref": "#/$defs/maybeString" },
         "next": { "$ref": "#/$defs/maybeString" },
         "doc": { "$ref": "#/$defs/maybeString" },
         "observedAt": { "$ref": "#/$defs/maybeString" },
-        "why": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        "why": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/text" } }
       }
     },
     "goals": {
@@ -98,8 +104,8 @@
       "required": ["status", "note", "items"],
       "properties": {
         "status": { "enum": ["ok", "unavailable"] },
-        "note": { "type": "string" },
-        "items": { "type": "array", "items": { "$ref": "#/$defs/goal" } }
+        "note": { "type": "string", "maxLength": 2000 },
+        "items": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/goal" } }
       }
     }
   }

@@ -1,10 +1,11 @@
 // The emp-hub page: the pushed payload (programs/emp-hub/collect.ts in bdelanghe/home) as plain semantic HTML for a screen reader. One h1, one h2 per
-// section, one h3 per repository, short lists, real links. No details, summary, accordion, toggle or "show more": every fact is on the page. Every value
+// section, one h3 per repository with something to act on (listed first) and one h3 "Nothing to report" holding the rest as a plain list, short lists, real links. No details, summary, accordion, toggle or "show more": every fact is on the page. Every value
 // is escaped; a link is made only from an http(s) URL. Times are written out ("30 Nov 2026, 20:00 UTC") inside <time datetime>, with their age.
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/.test(u) ? u : null);
 const link = (url: unknown, text: string) => { const u = safeUrl(url); return u ? `<a href="${esc(u)}">${esc(text)}</a>` : esc(text); };
+const isZulip = (u: string): boolean => { try { return /(^|\.)zulip(chat)?\./i.test(new URL(u).hostname); } catch { return false; } };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const when = (iso: string | null | undefined): string => {
   const t = Date.parse(iso ?? "");
@@ -38,29 +39,61 @@ export const page = (t: any | null, nowMs: number, staleAfterS: number, unrender
   return `${HEAD}${status}${body(t)}${TAIL}`;
 };
 
-function repoSection(r: any): string {
+// the status words (collector: statusOf), in roll-up order, as written on the page
+const ORDER = ["blocked", "dirty", "needs-rebase", "extra-branches", "ahead", "no-wip", "clean"];
+const LABEL: Record<string, string> = { blocked: "Blocked", dirty: "Dirty", "needs-rebase": "Needs rebase", "extra-branches": "Extra branches", ahead: "Ahead", "no-wip": "No wip", clean: "Clean" };
+const QUIET = new Set(["clean", "no-wip"]);
+const word = (s: string) => (LABEL[s] ?? String(s)).toLowerCase();
+
+// What there is to act on in a repository. A missing wip branch is not one by itself (almost every repository has none); it is reported only beside
+// something that is.
+export function attentionOf(r: any, wipBranch: string): string[] {
+  const w = r.wip ?? {};
+  const a: string[] = [];
+  if (r.blockedBy) a.push(`blocked: ${r.blockedBy}`);
+  const ahead = w.aheadOfMain ?? 0, behind = w.behindMain ?? 0;
+  if (ahead > 0) a.push(`wip is ${plural(ahead, "commit")} ahead of ${r.defaultBranch}`);
+  if (behind > 0) a.push(`wip is ${plural(behind, "commit")} behind ${r.defaultBranch}`);
+  if (r.uncommitted > 0) a.push(plural(r.uncommitted, "uncommitted file"));
+  if (r.otherLocalBranches.length) a.push(plural(r.otherLocalBranches.length, "other local branch", "other local branches"));
+  if (r.otherRemoteBranchesByBobby.length) a.push(`${plural(r.otherRemoteBranchesByBobby.length, "other origin branch", "other origin branches")} by Bobby`);
+  if (r.problems.length) a.push(plural(r.problems.length, "read problem"));
+  const hasWip = w.local || w.origin;
+  if (hasWip && r.branch !== wipBranch) a.push(`checked out on ${r.branch ?? "a detached head"}, not ${wipBranch}`);
+  if (a.length) {
+    if (!w.local) a.push("no local wip branch");
+    else if (!w.origin) a.push("wip branch not on origin");
+  }
+  return a;
+}
+
+// one line for a repository with nothing to report: its name, its short state, its link
+function quietLine(r: any): string {
+  const w = r.wip ?? {};
+  const where = r.branch ? `on ${esc(r.branch)}` : "on a detached head";
+  const wip = !(w.local || w.origin) ? "no wip branch" : w.aheadOfMain === null || w.behindMain === null ? "wip, main not compared" : "wip, level with main";
+  const extra = [r.otherLocalBranches.length ? plural(r.otherLocalBranches.length, "other local branch", "other local branches") : "", r.problems.length ? plural(r.problems.length, "read problem") : "", r.cake === true ? "cake cut: yes" : ""].filter(Boolean);
+  return `${esc(r.name)}: ${where}, ${wip}${extra.length ? `, ${extra.join(", ")}` : ""}${safeUrl(r.github) ? `. ${link(r.github, `${r.name} on GitHub`)}` : ""}`;
+}
+
+function repoSection(r: any, attention: string[]): string {
   const w = r.wip ?? {};
   const rel = (a: number | null, b: number | null, base: string) => (a === null || b === null ? null : `${plural(a, "commit")} ahead of and ${plural(b, "commit")} behind ${base}`);
-  const attention: string[] = [];
-  if (!w.local) attention.push("no local wip branch");
-  else if (!w.origin) attention.push("wip branch not on origin");
-  if (r.uncommitted > 0) attention.push(`${plural(r.uncommitted, "uncommitted file")}`);
-  if (r.otherLocalBranches.length) attention.push(`${plural(r.otherLocalBranches.length, "other local branch", "other local branches")}`);
-  if (r.otherRemoteBranchesByBobby.length) attention.push(`${plural(r.otherRemoteBranchesByBobby.length, "other origin branch", "other origin branches")} by Bobby`);
   const facts = [
     `Checked out: ${r.branch ? esc(r.branch) : "a detached head"}${r.head ? ` at ${esc(r.head)}` : ""}.`,
     w.local || w.origin
       ? `wip branch: ${w.local ? "local" : "not local"}, ${w.origin ? "on origin" : "not on origin"}${rel(w.aheadOfMain, w.behindMain, `origin/${esc(r.defaultBranch)}`) ? `; ${rel(w.aheadOfMain, w.behindMain, `origin/${esc(r.defaultBranch)}`)}` : ""}${rel(w.aheadOfOrigin, w.behindOrigin, "origin's copy of it") ? `; ${rel(w.aheadOfOrigin, w.behindOrigin, "origin's copy of it")}` : ""}.`
       : "wip branch: none, local or on origin.",
-    `Uncommitted files: ${r.uncommitted}.`,
+    `Cake cut: ${r.cake === true ? "yes" : r.cake === false ? "no" : "unknown"}.`,
+    `Uncommitted files: ${r.uncommitted === null ? "unknown" : r.uncommitted}.`,
     `Last commit: ${when(r.lastCommit)}.`,
   ];
   const branches = (title: string, list: string[]) => (list.length ? `<p>${esc(title)}</p>${ul(list.map(esc))}` : `<p>${esc(title)}: none.</p>`);
   const wts = r.worktrees.length
     ? `<p>Worktrees: ${r.worktrees.length}.</p>${ul(r.worktrees.map((x: any) => `${esc(x.path.split("/").pop())} on ${x.branch ? esc(x.branch) : "a detached head"}${x.missing ? ", directory missing" : typeof x.uncommitted === "number" && x.uncommitted > 0 ? `, ${plural(x.uncommitted, "uncommitted file")}` : ""}`))}`
     : "<p>Worktrees: none.</p>";
-  return `<h3>${esc(r.name)}</h3>`
-    + `<p>${attention.length ? `Needs attention: ${esc(attention.join(", "))}.` : "Nothing needs attention."}${safeUrl(r.github) ? ` ${link(r.github, "On GitHub")}.` : ""}</p>`
+  return `<h3>${esc(r.name)}: ${word(r.status)}</h3>`
+    + `<p>Needs attention: ${esc(attention.length ? attention.join(", ") : (r.reasons ?? []).map(word).join(", "))}.${safeUrl(r.github) ? ` ${link(r.github, `${r.name} on GitHub`)}.` : ""}</p>`
     + ul(facts)
     + branches("Other local branches", r.otherLocalBranches)
     + branches("Other origin branches by Bobby (each repository should only have its wip branch; the rest are projections)", r.otherRemoteBranchesByBobby)
@@ -70,26 +103,29 @@ function repoSection(r: any): string {
 
 function body(t: any): string {
   const repos: any[] = t.repos, goals = t.goals;
-  const off = repos.filter((r) => !r.wip.local || !r.wip.origin).length;
+  // needs attention = the derived status is neither clean nor no-wip (collector: statusOf)
+  const busy = repos.filter((r) => !QUIET.has(r.status)), quiet = repos.filter((r) => QUIET.has(r.status));
+  // the roll-up: one line per status that occurs, blocked first, with its count and the repository names (blocked: and why)
   const summary = ul([
     `${plural(repos.length, "repository", "repositories")} under ${esc(t.root)}`,
-    `${plural(repos.filter((r) => r.uncommitted > 0).length, "repository", "repositories")} with uncommitted files`,
-    `${plural(repos.filter((r) => r.otherLocalBranches.length).length, "repository", "repositories")} with other local branches`,
-    `${plural(repos.filter((r) => r.otherRemoteBranchesByBobby.length).length, "repository", "repositories")} with other origin branches by Bobby`,
-    `${plural(off, "repository", "repositories")} where ${esc(t.wipBranch)} is missing locally or on origin`,
+    ...ORDER.filter((s) => repos.some((r) => r.status === s)).map((s) => {
+      const rs = repos.filter((r) => r.status === s);
+      const names = s === "blocked" ? rs.map((r) => `${esc(r.name)}${r.blockedBy ? ` (${esc(r.blockedBy)})` : ""}`).join("; ") : rs.map((r) => esc(r.name)).join(", ");
+      return `${LABEL[s]} (${rs.length}): ${names}`;
+    }),
   ]);
   const goalsHtml = goals.status === "ok"
     ? (goals.items.length ? goals.items.map((g: any) => `<h3>${esc(g.name)}</h3>${ul([
         `Status: ${esc(g.status ?? "unknown")}. Account: ${esc(g.account ?? "unknown")}${g.owner ? `. Owner: ${esc(g.owner)}` : ""}.`,
         g.next ? `Next: ${esc(g.next)}` : "",
-        g.doc ? (safeUrl(g.doc) ? `Document: ${link(g.doc, g.doc)}` : `Document: ${esc(g.doc)}`) : "",
+        g.doc ? (safeUrl(g.doc) ? `Document: ${link(g.doc, isZulip(g.doc) ? "Planning topic" : g.name)}` : `Document: ${esc(g.doc)}`) : "",
         `Listed because: ${esc(g.why.join(", "))}. Goal id ${esc(g.id)}.`,
       ].filter(Boolean))}`).join("") : "<p>No Empathic goals.</p>") + (goals.note ? `<p>${esc(goals.note)}</p>` : "")
     : `<p>Goals could not be read this time: ${esc(goals.note)}.</p>`;
   const others = t.notRepos.length ? `<h2>Other directories</h2><p>Directories under ${esc(t.root)} that are not git repositories: ${esc(t.notRepos.join(", "))}.</p>` : "";
   return `<h2>Summary</h2>${summary}`
     + `<h2>Goals</h2>${goalsHtml}`
-    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${repos.map(repoSection).join("")}`
+    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${busy.map((r) => repoSection(r, attentionOf(r, t.wipBranch))).join("")}${quiet.length ? `<h3>Nothing to report</h3>${ul(quiet.map(quietLine))}` : ""}`
     + others
     + `<h2>Links</h2>${ul(t.links.map((l: any) => `${link(l.url, l.name)}${l.note ? `: ${esc(l.note)}` : ""}`))}`;
 }

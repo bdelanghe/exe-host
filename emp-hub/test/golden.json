@@ -4,7 +4,7 @@
  "host": "phobos",
  "root": "/TMP/empathic",
  "wipBranch": "wip/bdelanghe",
- "authorRule": "author email is 1240090+bdelanghe@users.noreply.github.com, bobby@empathic.dev or a GitHub noreply address ending in bdelanghe",
+ "authorRule": "commits by the owner's configured git identities",
  "repos": [
   {
    "name": "alpha",
@@ -39,7 +39,16 @@
      "missing": false
     }
    ],
-   "problems": []
+   "problems": [],
+   "cake": false,
+   "status": "dirty",
+   "reasons": [
+    "dirty",
+    "needs-rebase",
+    "extra-branches",
+    "ahead"
+   ],
+   "blockedBy": null
   },
   {
    "name": "beta",
@@ -61,7 +70,13 @@
    "otherLocalBranches": [],
    "otherRemoteBranchesByBobby": [],
    "worktrees": [],
-   "problems": []
+   "problems": [],
+   "cake": false,
+   "status": "no-wip",
+   "reasons": [
+    "no-wip"
+   ],
+   "blockedBy": null
   }
  ],
  "notRepos": [
@@ -72,32 +87,6 @@
   "note": "",
   "items": [
    {
-    "id": "goal:breakglass-slot-verifier",
-    "name": "breakglass-slot-1 usable: signed record writer and verifier",
-    "status": "open",
-    "account": "work",
-    "owner": "work-home-author",
-    "next": "Build per the brief; PR with no-automerge, verdict, Bobby's sign. May be moot now that break-glass is hosted: decide keep or retire",
-    "doc": "~/.lobby/ops/decisions/BRIEF-2026-11-30-breakglass-slot-verifier.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:cake-stand-verb",
-    "name": "cake stand: prove a local wip stale and rebase the wip onto its stand (pathbase, toolpath, clax, lobby)",
-    "status": "in-progress",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Agent is building the verb in bdelanghe/cake (worktree cake.stand) and dry-running the four repos; then Fable verdict, release, run it per repo, push wip with a lease",
-    "doc": "~/.lobby/ops/decisions/STATUS-2026-11-30-empathic-wip-one-branch.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
     "id": "goal:cycle-2026-11-30-clax-dev-attention-overload",
     "name": "Cycle 2026-11-30: Clax.dev attention overload (board: AK+BD; handwriting unsure)",
     "status": "open",
@@ -107,7 +96,6 @@
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
     "why": [
-     "account work",
      "cycle"
     ]
    },
@@ -121,7 +109,6 @@
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
     "why": [
-     "account work",
      "cycle"
     ]
    },
@@ -135,112 +122,7 @@
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
     "why": [
-     "account work",
      "cycle"
-    ]
-   },
-   {
-    "id": "goal:fleet-page-on-exe-dev",
-    "name": "Fleet page at fleet.tail556f5b.ts.net, hosted on exe-host",
-    "status": "in-progress",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Fable verdicts on home#1508 and exe-host#5; Bobby merges tailnet-policy#26; a fleet-run job ships exe-host; check from a second device",
-    "doc": "~/.lobby/ops/decisions/BRIEF-2026-11-30-fleet-page-on-exe-dev.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:git-publish-queue-seat-fence",
-    "name": "git-publish-queue stint seat: real fence before it merges (home#1502)",
-    "status": "blocked",
-    "account": "work",
-    "owner": "work-controller-core",
-    "next": "NOT YET: permissionMode auto makes the deny list no fence and the token is readable; test not in SKIP. Fix, new ref, new verdict",
-    "doc": "~/.lobby/ops/decisions/VERDICTS-2026-11-30-break-glass-consultant.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:home-wifi-router-crashes",
-    "name": "Home Wi-Fi: the Verizon router (192.168.1.1) restarts; drops at 12:02 and 14:21 ET on 11-30",
-    "status": "open",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Build a declared monitor that timestamps each drop (link, ARP, DHCP, RA rate) and joins it with fleet load; read the router's log and firmware (needs its admin password through op); test the overload theory (136 outbound connections, 40 LAN devices)",
-    "doc": "~/.lobby/ops/decisions/WORK-2026-11-30-break-glass-threads.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:human-deploy-pr-b",
-    "name": "Human deploy: bd-human loads chitin as its channel (PR B, home#1500)",
-    "status": "blocked",
-    "account": "work",
-    "owner": "work-controller-core",
-    "next": "NOT YET: the dev-channels flag shows a dialog on every unattended start. Answer it in the launcher (tmux Enter on that dialog only) or use an approved channel; republish under a new ref; new verdict; Bobby's signed merge",
-    "doc": "~/.lobby/ops/decisions/VERDICTS-2026-11-30-break-glass-consultant.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:local-sessions-on-pathbase-localhost",
-    "name": "Local pathbase current with Ben's new work, every local agent session uploaded to it, and reachable on the tailnet",
-    "status": "in-progress",
-    "account": "work",
-    "owner": "work-controller-core",
-    "next": "1. Run ~/.local/state/pathbase/ben-stack-refresh under the capacity check: the served build is from 2026-11-02 on main e0288a3; main is now 26cfe977 (7 commits, 6 by Ben) and Ben has open PRs 360, 518, 530, 535, 541, 546. 2. Declare a rate-limited, resumable uploader in home that backfills the 4,706 cached sessions to pathbase.localhost and stays current; publish cached versus uploaded counts. 3. There is no tailnet pathbase today (pathbase.tail556f5b.ts.net has no DNS; the app is loopback-only): add svc:pathbase (tailnet-policy, Bobby merges) and serve it from the app host, checking that sign-in works under that name.",
-    "doc": "~/.lobby/ops/decisions/WORK-2026-11-30-break-glass-threads.md",
-    "observedAt": "2026-11-30T20:10:13Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:phobos-load-chitin-log-reads",
-    "name": "phobos overload: chitin reads 2.9 GB of logs on every status and flow call",
-    "status": "in-progress",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Fable verdict on chitin#127; release without breaking human (chitin#126 refuses untitled --as bobby --queue); pin in home; schedule chitin log rotate",
-    "doc": "~/.lobby/ops/decisions/FINDINGS-2026-11-30-stint-kickoff-and-load-hold.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:two-hosted-break-glass",
-    "name": "Two hosted break-glass sessions (work-break-glass, personal-break-glass); claude-break-glass stays agnostic",
-    "status": "in-progress",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Both live since 19:34Z (home#1507). Left: list the new titles as instructors beside claude-break-glass (ordered via work-controller-core 136b4ad8); route fleet alerts to work-break-glass; six consultant notes",
-    "doc": "~/.lobby/ops/decisions/VERDICTS-2026-11-30-break-glass-consultant.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
-    ]
-   },
-   {
-    "id": "goal:work-account-run-by-break-glass",
-    "name": "work-break-glass runs the work side: survey every work seat, what is stalled, what waits on Bobby",
-    "status": "open",
-    "account": "work",
-    "owner": "work-break-glass",
-    "next": "Survey: chitin who, stint registry, pending queue, open PRs; report the top items; act",
-    "doc": "~/.lobby/ops/decisions/WORK-2026-11-30-break-glass-threads.md",
-    "observedAt": "2026-11-30T19:57:44Z",
-    "why": [
-     "account work"
     ]
    }
   ]
