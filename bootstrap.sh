@@ -18,6 +18,11 @@ id facto-db >/dev/null 2>&1 || useradd --system --uid 10001 --no-create-home --s
 id facto-pg >/dev/null 2>&1 || useradd --system --uid 10003 --no-create-home --shell /usr/sbin/nologin facto-pg
 id tatami >/dev/null 2>&1 || useradd --system --uid 10002 --no-create-home --shell /usr/sbin/nologin tatami
 id facto >/dev/null 2>&1 || useradd --system --uid 10004 --no-create-home --shell /usr/sbin/nologin facto
+id fleet >/dev/null 2>&1 || useradd --system --uid 10006 --no-create-home --shell /usr/sbin/nologin fleet
+mkdir -p /srv/state/fleet /etc/exe-host/fleet
+chown 10006:10006 /srv/state/fleet
+# OWNER_LOGIN is the one tailnet login that may PUT /tree; empty refuses every write. Set it once (fleet-run job), bootstrap never overwrites it.
+[ -f /etc/exe-host/fleet/env ] || { echo "OWNER_LOGIN=" > /etc/exe-host/fleet/env; chmod 644 /etc/exe-host/fleet/env; }
 mkdir -p /srv/state/facto-pg /etc/exe-host/facto-pg /opt/exe-host/src
 chown 10003:10003 /srv/state/facto-pg
 chown 10003:10003 /etc/exe-host/facto-pg
@@ -26,6 +31,7 @@ profiles=""
 [ ! -f /etc/exe-host/facto-pg/password ] || profiles="$profiles,facto-pg"
 [ ! -f /etc/exe-host/facto/enabled ] || profiles="$profiles,facto"
 [ ! -f /etc/exe-host/tatami/enabled ] || profiles="$profiles,tatami"
+[ ! -f /etc/exe-host/fleet/enabled ] || profiles="$profiles,fleet"
 export COMPOSE_PROFILES="${profiles#,}"
 docker compose up -d --build
 
@@ -36,4 +42,7 @@ install -m 0755 facto-db-config.sh /usr/local/sbin/exe-host-facto-db-config
 install -m 0644 systemd/*.service systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now exe-host-backup.timer exe-host-join.timer
+# join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so a newly enabled service is
+# published here too. Idempotent; needs tailscaled up, so a failure is a warning (the join timer publishes it on the next join).
+[ ! -f /etc/exe-host/fleet/enabled ] || sh /opt/exe-host/services.d/fleet.sh || echo "warning: svc:fleet not published (tailscale not up?)"
 echo "bootstrap done: $(git rev-parse --short HEAD)"
