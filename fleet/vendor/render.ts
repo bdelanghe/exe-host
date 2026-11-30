@@ -1,8 +1,9 @@
 // The one view both renderers read (Bobby 11-28, page v2: "payload first"). `viewOf(tree)` turns a page tree (projector.ts pageTree / fleetTree, the
 // framed JSON-LD that is also written as index.jsonld) into sections of lines; `html(tree)` and `text(view)` (the `phobos-page` CLI) both render
 // that view, so the page and the CLI cannot disagree: every line's text is made here, once.
-// Every line keeps its source {shape, record, by, observedAt, contract}. In the HTML a source is never inline: each value is
-// <details><summary>value</summary>source</details>. Type-only imports from projector.ts (no runtime cycle).
+// Every line keeps its source {shape, record, by, observedAt, contract} for `phobos-page show` and index.jsonld; the HTML does not print it. The HTML is FLAT
+// (Bobby: never hide content under toggles; he uses a screen reader): no <details>, no <summary>, no "show more". Each family is an <h3> followed by its
+// members as a plain list, always visible. Type-only imports from projector.ts (no runtime cycle).
 import type { RowT, SectionT, Tree } from "./projector.ts";
 
 export type Src = { shape: string; record: string; by: string; observedAt: string | null; contract: string | null; verdict: string | null; stale: boolean };
@@ -11,14 +12,18 @@ export type Family = { id: string; name: string; summary: string; defaults: stri
 export type Section = { id: string; name: string; command: string; lines: Line[]; families: Family[] };
 export type View = { kind: "machine" | "fleet"; title: string; renderedAt: string; staleAfter: string; sections: Section[] };
 
-const dec = (id: string) => decodeURIComponent(id.replace(/^facto:/, ""));
+const dec = (id: string) => { const x = id.replace(/^facto:/, ""); try { return decodeURIComponent(x); } catch { return x; } };
 const srcOf = (r: RowT, now: string): Src => ({
   shape: r["ipso:shape"], record: dec(r["prov:wasDerivedFrom"]["@id"]), by: r["prov:wasAttributedTo"], observedAt: r["schema:dateModified"] ?? null,
   contract: r["ipso:contract"]?.["ipso:declaredIn"] ?? null, verdict: r["ipso:verdictFrom"] ?? null,
   stale: !!r["ipso:staleAfter"] && Date.parse(r["ipso:staleAfter"]) < Date.parse(now),
 });
-const sectionOf = (t: Tree, id: string) => ((t["@graph"][0] as any)["schema:hasPart"] as SectionT[]).find((s) => s["schema:identifier"] === id);
-const link = (r: RowT) => (r["schema:url"] ? { text: r["ipso:linkText"] ?? `Open ${r["schema:name"]}`, href: r["schema:url"] } : undefined);
+// the page node: the one typed schema:WebPage (a pushed tree need not list it first), else the first node
+export const pageNode = (t: Tree): any => (t["@graph"] as any[]).find((n) => Array.isArray(n["@type"]) && n["@type"].includes("schema:WebPage")) ?? t["@graph"][0];
+const sectionOf = (t: Tree, id: string) => (pageNode(t)["schema:hasPart"] as SectionT[]).find((s) => s["schema:identifier"] === id);
+// only http(s) and in-page links are ever rendered as hrefs
+export const safeHref = (h: unknown): h is string => typeof h === "string" && /^(https?:\/\/|#)/i.test(h);
+const link = (r: RowT) => (safeHref(r["schema:url"]) ? { text: r["ipso:linkText"] ?? `Open ${r["schema:name"]}`, href: r["schema:url"] } : undefined);
 
 // ---- units: families, with only what differs from the family's default ----
 const FIELDS = [
@@ -58,7 +63,7 @@ export function familiesOf(rows: RowT[], now: string): { families: Family[]; sam
 
 // ---- the view ----
 export function viewOf(t: Tree): View {
-  const page = t["@graph"][0] as any, now: string = page["schema:dateModified"], kind = (page["@type"] as string[]).includes("ipso:FleetPage") ? "fleet" : "machine";
+  const page = pageNode(t), now: string = page["schema:dateModified"], kind = (page["@type"] as string[]).includes("ipso:FleetPage") ? "fleet" : "machine";
   const rowsOf = (id: string) => sectionOf(t, id)?.["ipso:row"] ?? [];
   const plain = (r: RowT): Line => ({ id: undefined, text: r["schema:text"] ? `${r["schema:name"]}: ${r["schema:text"]}` : r["schema:name"], state: r["ipso:state"], src: srcOf(r, now), ...(link(r) ? { link: link(r) } : {}) });
   const sections: Section[] = [];
@@ -94,6 +99,8 @@ export function viewOf(t: Tree): View {
     const fam: Family[] = np.length ? [{ id: "no-probe", name: "No health probe declared", summary: `No health probe declared · ${np.length} unit${np.length === 1 ? "" : "s"}`, defaults: null, members: np.map((r) => ({ id: `no-probe-${r["schema:name"]}`, text: r["ipso:host"] ? `${r["schema:name"]} · on ${r["ipso:host"]}` : r["schema:name"], src: srcOf(r, now) })) }] : [];
     add("coverage", "Coverage", "phobos-page coverage", cov.length || fam.length ? cov.map(plain) : [{ text: "Nothing: every unit declares a probe." }], fam);
   }
+  // a section whose read failed says why (the section's ipso:note), first
+  for (const s of sections) { const note = sectionOf(t, s.id)?.["ipso:note"]; if (note) s.lines.unshift({ text: String(note) }); }
   return { kind, title: page["schema:name"], renderedAt: now, staleAfter: page["ipso:staleAfter"], sections };
 }
 
@@ -111,17 +118,12 @@ export function text(v: View, only?: string, open: (f: Family) => boolean = () =
 
 // ---- HTML ----
 export const esc = (x: unknown) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const srcHtml = (s: Src) => `<p class="srcbody">Shape: ${esc(s.shape)}. Record: ${esc(s.record)}. Published by: ${esc(s.by)}. Observed: ${esc(s.observedAt ?? "time unknown")}${s.stale ? " (stale)" : ""}.`
-  + `${s.contract ? ` Contract: ${esc(s.contract)}.` : ""}${s.verdict ? ` Verdict from: ${esc(s.verdict)}.` : ""}</p>`;
-const lineHtml = (l: Line) => {
-  const head = l.src ? `<details class="src"><summary>${esc(l.text)}</summary>${srcHtml(l.src)}</details>` : esc(l.text);
-  return `<li${l.id ? ` id="${esc(l.id)}"` : ""}${l.state ? ` data-state="${esc(l.state)}"` : ""}>${head}${l.link ? ` · <a href="${esc(l.link.href)}">${esc(l.link.text)}</a>` : ""}</li>`;
-};
-const familyHtml = (f: Family) => `<details class="family" id="${esc(f.id)}"><summary><h3>${esc(f.summary)}</h3></summary>${f.defaults ? `<p>${esc(f.defaults)}</p>` : ""}<ul>${f.members.map(lineHtml).join("")}</ul></details>`;
+const lineHtml = (l: Line) => `<li${l.id ? ` id="${esc(l.id)}"` : ""}${l.state ? ` data-state="${esc(l.state)}"` : ""}>${esc(l.text)}${l.link ? ` · <a href="${esc(l.link.href)}">${esc(l.link.text)}</a>` : ""}</li>`;
+const familyHtml = (f: Family) => `<h3 id="${esc(f.id)}">${esc(f.summary)}</h3>${f.defaults ? `<p>${esc(f.defaults)}</p>` : ""}<ul>${f.members.map(lineHtml).join("")}</ul>`;
 const STYLE = `:root{color-scheme:light dark;--fg:#1b1b1f;--bg:#fff;--dim:#5a5a64;--line:#d6d6dc;font:16px/1.45 system-ui,sans-serif}@media (prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--dim:#a2a2ae;--line:#34343c}}`
-  + `body{background:var(--bg);color:var(--fg);margin:0}main{max-width:46rem;margin:auto;padding:0 1rem 1rem}h1{font-size:1.4rem;margin:.6rem 0 .1rem}h2{font-size:1.1rem;margin:.9rem 0 .1rem}h3{display:inline;font-size:1rem;margin:0;font-weight:600}`
-  + `.meta,.cmd{color:var(--dim);font-size:.9em;margin:.1rem 0}ul{margin:.2rem 0;padding-left:1.1rem}details.src{display:inline}details.src>summary{display:inline;cursor:pointer}details.src[open]{display:block}`
-  + `details.family{border-top:1px solid var(--line);padding:.2rem 0}.srcbody{margin:.3rem 0;font-size:.9em;color:var(--dim)}`;
+  + `body{background:var(--bg);color:var(--fg);margin:0}main{max-width:46rem;margin:auto;padding:0 1rem 1rem}h1{font-size:1.4rem;margin:.6rem 0 .1rem}h2{font-size:1.1rem;margin:.9rem 0 .1rem}h3{font-size:1rem;margin:.7rem 0 .1rem;font-weight:600;border-top:1px solid var(--line);padding-top:.3rem}`
+  + `.meta,.cmd{color:var(--dim);font-size:.9em;margin:.1rem 0}ul{margin:.2rem 0;padding-left:1.1rem}`;
+export const FLEET_INTRO = "This page shows the fleet's units, their service names and probe coverage. It does not show seats, stints or goals yet.";
 export function html(t: Tree, _now?: string): string {
   const v = viewOf(t);
   return `<!doctype html>
@@ -132,7 +134,7 @@ export function html(t: Tree, _now?: string): string {
 </head><body><main>
 <h1>${esc(v.title)}</h1>
 <p class="meta">Rendered <time datetime="${esc(v.renderedAt)}">${esc(v.renderedAt)}</time>; stale after <time datetime="${esc(v.staleAfter)}">${esc(v.staleAfter)}</time>.</p>
-${v.sections.map((s) => `<section aria-labelledby="h-${esc(s.id)}" id="${esc(s.id)}"><h2 id="h-${esc(s.id)}">${esc(s.name)}</h2><p class="cmd">Command: <code>${esc(s.command)}</code></p>`
+${v.kind === "fleet" ? `<p class="meta">${esc(FLEET_INTRO)}</p>\n` : ""}${v.sections.map((s) => `<section aria-labelledby="h-${esc(s.id)}" id="${esc(s.id)}"><h2 id="h-${esc(s.id)}">${esc(s.name)}</h2><p class="cmd">Command: <code>${esc(s.command)}</code></p>`
     + `${s.lines.length ? `<ul>${s.lines.map(lineHtml).join("")}</ul>` : ""}${s.families.map(familyHtml).join("")}</section>`).join("\n")}
 </main></body></html>
 `;

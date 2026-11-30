@@ -1,7 +1,7 @@
 #!/bin/sh
 # Re-vendor the fleet page's shared code from a checkout of bdelanghe/home (private, so the image build cannot fetch it): render.ts (the SAME
 # renderer phobos-page uses for the fleet view), schema-check.ts and fleet-tree.schema.json (the payload's spec), and the golden tree from the
-# projector's own output. Records the source commit and each file's git blob sha in vendor/VENDORED, which test/vendored.test.ts checks.
+# projector's own output. Records the source commit and each file's git blob sha in vendor/VENDORED, which test/server.test.ts checks.
 # usage: sh fleet/vendor.sh /path/to/home-checkout
 set -eu
 src=${1:?usage: vendor.sh <home checkout>}; here=$(cd "$(dirname "$0")" && pwd)

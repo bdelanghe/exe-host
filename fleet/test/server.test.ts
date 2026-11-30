@@ -3,7 +3,7 @@
 // or error page); PUT /tree needs the owner login (empty OWNER_LOGIN refuses all), the size cap, JSON and the schema, and replaces the tree atomically;
 // /healthz says ok with the age; the vendored files match vendor/VENDORED.
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,18 +20,23 @@ const mk = (state: string, o: { owner?: string; now?: number; max?: number } = {
 const put = (body: string, login: string | null = "owner@github") => new Request("http://x/tree", { method: "PUT", body, headers: login ? { "tailscale-user-login": login } : {} });
 
 test("a fresh tree renders with its observedAt and no notice", () => {
-  const h = page(golden, at(60), 600);
+  const h = page(golden, at(60), 900);
   expect(h).toContain(`<time datetime="${OBSERVED}">`);
   expect(h).toContain("<title>Fleet</title>");
   expect(h).not.toContain("Last seen");
 });
 
-test("a stale tree shows 'Last seen <time>' above the last good content", () => {
-  const h = page(golden, at(601), 600);
+test("a tree past its own ipso:staleAfter (observedAt + 900 s here) shows 'Last seen <time>' above the last good content", () => {
+  const h = page(golden, at(901), 600);
   expect(h).toContain(`Last seen <time datetime="${OBSERVED}">${OBSERVED}</time>`);
   expect(h.indexOf("Last seen")).toBeLessThan(h.indexOf("<h2"));
   expect(h).toContain("changeling");
-  expect(page(golden, at(600), 600)).not.toContain("Last seen");
+  // the tree's own staleAfter wins over the configured default
+  expect(page(golden, at(900), 600)).not.toContain("Last seen");
+  // a tree with no ipso:staleAfter falls back to observedAt + the configured seconds (900 by default)
+  const bare = JSON.parse(goldenRaw); delete bare["@graph"][0]["ipso:staleAfter"];
+  expect(page(bare, at(899), 900)).not.toContain("Last seen");
+  expect(page(bare, at(901), 900)).toContain("Last seen");
 });
 
 test("a missing or unreadable tree shows 'Last seen: never', not a blank page", async () => {
@@ -81,4 +86,72 @@ test("the vendored files are the ones vendor/VENDORED names (re-vendor with flee
   const rows = readFileSync(join(here, "../vendor/VENDORED"), "utf8").trim().split("\n").slice(1).map((l) => l.split(" "));
   expect(rows.length).toBe(4);
   for (const [f, sha] of rows) expect(execFileSync("git", ["hash-object", join(here, "..", f!)]).toString().trim()).toBe(sha!);
+});
+
+// inputs that pass the schema but a renderer may choke on. The vendored renderer finds the page node by type and decodes ids safely, so those two render;
+// a row with no prov:wasDerivedFrom and a section whose ipso:row is not an array still throw, and those must be a 422 on PUT and a notice (200) on GET.
+const mutate = (f: (t: any) => void) => { const t = JSON.parse(goldenRaw); f(t); return JSON.stringify(t); };
+const row0 = (t: any) => t["@graph"][0]["schema:hasPart"][0]["ipso:row"][0];
+const throwing: [string, string][] = [
+  ["a row with no prov:wasDerivedFrom", mutate((t) => { delete row0(t)["prov:wasDerivedFrom"]; })],
+  ["a section whose ipso:row is not an array", mutate((t) => { t["@graph"][0]["schema:hasPart"][0]["ipso:row"] = 5; })],
+];
+const rendering: [string, string][] = [
+  ["the FleetPage node not first in @graph", mutate((t) => { t["@graph"].reverse(); })],
+  ["a bad percent-escape in a record id", mutate((t) => { row0(t)["prov:wasDerivedFrom"]["@id"] = "facto:fleet%2"; })],
+];
+
+for (const [name, body] of throwing) {
+  test(`PUT: ${name} passes the schema, cannot render, is a 422 and leaves the stored tree alone`, async () => {
+    const s = fresh();
+    expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+    const r = await mk(s)(put(body));
+    expect(r.status).toBe(422);
+    expect(await r.text()).toContain("cannot be rendered");
+    expect(JSON.parse(readFileSync(join(s, "tree.json"), "utf8"))).toEqual(golden);
+  });
+  test(`GET: a stored tree with ${name} serves the Last seen notice page with 200, not an error`, async () => {
+    const s = fresh();
+    writeFileSync(join(s, "tree.json"), body);
+    const r = await mk(s)(new Request("http://x/"));
+    expect(r.status).toBe(200);
+    const h = await r.text();
+    expect(h).toContain("Last seen");
+    expect(h).toContain(OBSERVED);
+    expect(h).toContain("<h1>Fleet</h1>");
+  });
+}
+for (const [name, body] of rendering) {
+  test(`PUT and GET: ${name} renders, is stored and is served`, async () => {
+    const s = fresh();
+    expect((await mk(s)(put(body))).status).toBe(200);
+    const r = await mk(s)(new Request("http://x/"));
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain("changeling");
+  });
+}
+
+test("every response carries the Content-Security-Policy; a refused write logs the login seen, stripped and cut to 80 characters", async () => {
+  const s = fresh(), lines: string[] = [], orig = console.log;
+  console.log = (x: string) => { lines.push(String(x)); };
+  try {
+    for (const req of [new Request("http://x/"), new Request("http://x/healthz"), new Request("http://x/nope"), put(goldenRaw)]) {
+      expect((await mk(s)(req)).headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    }
+    const r = await mk(s)(put(goldenRaw, "evil\u0007" + "x".repeat(200)));
+    expect(r.status).toBe(403);
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+  } finally { console.log = orig; }
+  expect(lines).toHaveLength(1);
+  const login = lines[0].split("Tailscale-User-Login: ")[1];
+  expect(login).toBe("evil" + "x".repeat(76));
+});
+
+test("the rendered page links only to http(s) or in-page targets", async () => {
+  const s = fresh();
+  const body = mutate((t) => { const n = t["@graph"][0]["schema:hasPart"].find((x: any) => x["schema:identifier"] === "names")["ipso:row"]; n[0]["schema:url"] = "javascript:alert(1)"; });
+  expect((await mk(s)(put(body))).status).toBe(200);
+  const h = await (await mk(s)(new Request("http://x/"))).text();
+  expect(h).not.toContain("javascript:");
+  for (const m of h.matchAll(/<a href="([^"]+)"/g)) expect(m[1]).toMatch(/^(https?:\/\/|#)/);
 });

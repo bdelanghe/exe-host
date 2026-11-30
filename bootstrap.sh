@@ -42,4 +42,7 @@ install -m 0755 facto-db-config.sh /usr/local/sbin/exe-host-facto-db-config
 install -m 0644 systemd/*.service systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now exe-host-backup.timer exe-host-join.timer
+# join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so a newly enabled service is
+# published here too. Idempotent; needs tailscaled up, so a failure is a warning (the join timer publishes it on the next join).
+[ ! -f /etc/exe-host/fleet/enabled ] || sh /opt/exe-host/services.d/fleet.sh || echo "warning: svc:fleet not published (tailscale not up?)"
 echo "bootstrap done: $(git rev-parse --short HEAD)"

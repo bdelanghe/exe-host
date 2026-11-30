@@ -51,7 +51,7 @@ services:
       - /opt/exe-host/src/trip-projector/current:/app:ro
 
   # The fleet page, published as svc:fleet (services.d/fleet.sh). phobos PUSHES the framed fleet tree to PUT /tree (owner login from `tailscale serve`'s
-  # Tailscale-User-Login header, 2 MiB cap, schema-checked); GET / renders the last good copy with a "last seen" notice when it is older than 600 s; /healthz.
+  # Tailscale-User-Login header, 2 MiB cap, schema-checked); GET / renders the last good copy with a "last seen" notice when it is past its own ipso:staleAfter (else 900 s); /healthz.
   # Fetches nothing and holds no secret. /etc/exe-host/fleet/env sets OWNER_LOGIN (empty refuses every write). Loopback 127.0.0.1:7491 (host networking,
   # the server binds loopback only, which is what makes the header trustworthy). State: the last good tree at /srv/state/fleet/tree.json.
   fleet:
@@ -67,7 +67,7 @@ services:
     environment:
       PORT: "7491"
       STATE: /state
-      STALE_AFTER: "600"
+      STALE_AFTER: "900" # only for a tree that carries no ipso:staleAfter of its own
     env_file: /etc/exe-host/fleet/env
     tmpfs:
       - /tmp
