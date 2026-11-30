@@ -1,0 +1,165 @@
+{
+ "@context": {
+  "schema": "https://schema.org/",
+  "prov": "http://www.w3.org/ns/prov#",
+  "dcat": "http://www.w3.org/ns/dcat#",
+  "dct": "http://purl.org/dc/terms/",
+  "ipso": "https://ipso.bounded.tools/vocab#",
+  "xsd": "http://www.w3.org/2001/XMLSchema#",
+  "facto": "http://127.0.0.1:8877/v1/graphs/fleet/vertices/",
+  "schema:dateModified": {
+   "@type": "xsd:dateTime"
+  },
+  "dct:modified": {
+   "@type": "xsd:dateTime"
+  },
+  "ipso:staleAfter": {
+   "@type": "xsd:dateTime"
+  },
+  "prov:wasDerivedFrom": {
+   "@type": "@id"
+  },
+  "dcat:accessURL": {
+   "@type": "@id"
+  }
+ },
+ "@graph": [
+  {
+   "@id": "https://fleet.tail556f5b.ts.net/",
+   "@type": [
+    "schema:WebPage",
+    "ipso:FleetPage"
+   ],
+   "schema:name": "Fleet",
+   "schema:about": {
+    "@id": "facto:fleet"
+   },
+   "schema:dateModified": "2026-11-28T18:01:00.000Z",
+   "ipso:staleAfter": "2026-11-28T18:16:00.000Z",
+   "schema:hasPart": [
+    {
+     "@id": "https://fleet.tail556f5b.ts.net/#units",
+     "@type": [
+      "schema:WebPageElement",
+      "ipso:UnitsSection"
+     ],
+     "schema:identifier": "units",
+     "schema:name": "Units",
+     "ipso:source": "fleet-units contract (scope fleet) + typed projection probes (units-health), every host",
+     "ipso:row": [
+      {
+       "@id": "https://fleet.tail556f5b.ts.net/#units-0",
+       "@type": "ipso:Row",
+       "schema:name": "changeling",
+       "ipso:shape": "fleet/1#Unit",
+       "prov:wasDerivedFrom": {
+        "@id": "facto:fleet%2Fchangeling"
+       },
+       "prov:wasAttributedTo": "phobos-page-typed",
+       "ipso:contract": {
+        "@id": "facto:fleet%2Fchangeling",
+        "ipso:declaredIn": "programs/fleet-units.nix fleet.units"
+       },
+       "schema:dateModified": "2026-11-28T18:00:00.000Z",
+       "ipso:staleAfter": "2026-11-28T18:45:00.000Z",
+       "ipso:family": "changeling",
+       "ipso:where": "bounded",
+       "ipso:state": "unknown",
+       "ipso:probe": "none declared"
+      }
+     ]
+    },
+    {
+     "@id": "https://fleet.tail556f5b.ts.net/#names",
+     "@type": [
+      "schema:WebPageElement",
+      "ipso:NamesSection"
+     ],
+     "schema:identifier": "names",
+     "schema:name": "Services and names",
+     "ipso:source": "names (Name) whose backend is a fleet unit",
+     "ipso:row": [
+      {
+       "@id": "https://fleet.tail556f5b.ts.net/#names-0",
+       "@type": "ipso:Row",
+       "schema:name": "changeling.tail556f5b.ts.net",
+       "ipso:shape": "names/1#Name",
+       "prov:wasDerivedFrom": {
+        "@id": "facto:name%2Fhttps%3A%2F%2Fchangeling.tail556f5b.ts.net%2F"
+       },
+       "prov:wasAttributedTo": "names",
+       "schema:dateModified": "2026-11-28T18:00:00.000Z",
+       "schema:url": "https://changeling.tail556f5b.ts.net/",
+       "ipso:linkText": "Open changeling.tail556f5b.ts.net",
+       "schema:text": "service svc:changeling: 127.0.0.1:7700"
+      }
+     ]
+    },
+    {
+     "@id": "https://fleet.tail556f5b.ts.net/#coverage",
+     "@type": [
+      "schema:WebPageElement",
+      "ipso:CoverageSection"
+     ],
+     "schema:identifier": "coverage",
+     "schema:name": "Coverage",
+     "ipso:source": "units that declare no probe, and unit records past their staleAfter",
+     "ipso:row": [
+      {
+       "@id": "https://fleet.tail556f5b.ts.net/#coverage-0",
+       "@type": "ipso:Row",
+       "schema:name": "1 unit declares no health probe; health unknown",
+       "ipso:shape": "fleet/1#UnitHealth{unit,health,probe}",
+       "prov:wasDerivedFrom": {
+        "@id": "facto:fleet%2Fchangeling"
+       },
+       "prov:wasAttributedTo": "phobos-page-typed",
+       "ipso:contract": {
+        "@id": "facto:fleet%2Fchangeling",
+        "ipso:declaredIn": "programs/fleet-units.nix fleet.units"
+       },
+       "schema:url": "https://fleet.tail556f5b.ts.net/#no-probe",
+       "ipso:linkText": "Open the list",
+       "ipso:count": 1,
+       "ipso:state": "unknown"
+      },
+      {
+       "@id": "https://fleet.tail556f5b.ts.net/#no-probe-0",
+       "@type": "ipso:Row",
+       "schema:name": "changeling",
+       "ipso:shape": "fleet/1#UnitHealth{unit,health,probe}",
+       "prov:wasDerivedFrom": {
+        "@id": "facto:fleet%2Fchangeling"
+       },
+       "prov:wasAttributedTo": "phobos-page-typed",
+       "ipso:contract": {
+        "@id": "facto:fleet%2Fchangeling",
+        "ipso:declaredIn": "programs/fleet-units.nix fleet.units"
+       },
+       "ipso:state": "unknown",
+       "ipso:probe": "none declared"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "@id": "https://fleet.tail556f5b.ts.net/#distribution",
+   "@type": "dcat:Distribution",
+   "dcat:accessURL": "https://fleet.tail556f5b.ts.net/",
+   "dct:modified": "2026-11-28T18:01:00.000Z",
+   "dct:format": "text/html",
+   "schema:mainEntityOfPage": {
+    "@id": "https://fleet.tail556f5b.ts.net/"
+   }
+  },
+  {
+   "@id": "facto:graph/fleet",
+   "@type": "dcat:Dataset",
+   "dct:title": "facto graph fleet",
+   "dcat:distribution": {
+    "@id": "https://fleet.tail556f5b.ts.net/#distribution"
+   }
+  }
+ ]
+}
