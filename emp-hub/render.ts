@@ -40,8 +40,8 @@ export const page = (t: any | null, nowMs: number, staleAfterS: number, unrender
 };
 
 // the status words (collector: statusOf), in roll-up order, as written on the page
-const ORDER = ["blocked", "dirty", "needs-rebase", "extra-branches", "ahead", "no-wip", "clean"];
-const LABEL: Record<string, string> = { blocked: "Blocked", dirty: "Dirty", "needs-rebase": "Needs rebase", "extra-branches": "Extra branches", ahead: "Ahead", "no-wip": "No wip", clean: "Clean" };
+const ORDER = ["blocked", "unreadable", "dirty", "needs-rebase", "off-wip", "extra-branches", "unpushed", "ahead", "no-wip", "clean"];
+const LABEL: Record<string, string> = { blocked: "Blocked", unreadable: "Unreadable", dirty: "Dirty", "needs-rebase": "Needs rebase", "off-wip": "Off wip", "extra-branches": "Extra branches", unpushed: "Unpushed", ahead: "Ahead", "no-wip": "No wip", clean: "Clean" };
 const QUIET = new Set(["clean", "no-wip"]);
 const word = (s: string) => (LABEL[s] ?? String(s)).toLowerCase();
 
@@ -50,17 +50,19 @@ const word = (s: string) => (LABEL[s] ?? String(s)).toLowerCase();
 export function attentionOf(r: any, wipBranch: string): string[] {
   const w = r.wip ?? {};
   const a: string[] = [];
+  const reasons: string[] = r.reasons ?? [];
   if (r.blockedBy) a.push(`blocked: ${r.blockedBy}`);
+  for (const p of r.problems ?? []) a.push(`unreadable: ${p}`);
   const ahead = w.aheadOfMain ?? 0, behind = w.behindMain ?? 0;
-  if (ahead > 0) a.push(`wip is ${plural(ahead, "commit")} ahead of ${r.defaultBranch}`);
+  if (r.uncommitted === null) a.push("uncommitted files: unknown");
+  else if (r.uncommitted > 0) a.push(plural(r.uncommitted, "uncommitted file"));
   if (behind > 0) a.push(`wip is ${plural(behind, "commit")} behind ${r.defaultBranch}`);
-  if (r.uncommitted > 0) a.push(plural(r.uncommitted, "uncommitted file"));
-  if (r.otherLocalBranches.length) a.push(plural(r.otherLocalBranches.length, "other local branch", "other local branches"));
+  if (reasons.includes("off-wip")) a.push(`checked out on ${r.branch ?? "a detached head"}, not ${wipBranch}`);
   if (r.otherRemoteBranchesByBobby.length) a.push(`${plural(r.otherRemoteBranchesByBobby.length, "other origin branch", "other origin branches")} by Bobby`);
-  if (r.problems.length) a.push(plural(r.problems.length, "read problem"));
-  const hasWip = w.local || w.origin;
-  if (hasWip && r.branch !== wipBranch) a.push(`checked out on ${r.branch ?? "a detached head"}, not ${wipBranch}`);
-  if (a.length) {
+  if (reasons.includes("unpushed")) a.push(w.origin ? `wip is ${plural(w.aheadOfOrigin ?? 0, "commit")} ahead of origin's copy of it, not pushed` : "wip branch not on origin, not pushed");
+  if (ahead > 0) a.push(`wip is ${plural(ahead, "commit")} ahead of ${r.defaultBranch}`);
+  if (r.otherLocalBranches.length) a.push(plural(r.otherLocalBranches.length, "other local branch", "other local branches"));
+  if (a.length && !reasons.includes("unreadable")) {
     if (!w.local) a.push("no local wip branch");
     else if (!w.origin) a.push("wip branch not on origin");
   }
@@ -72,7 +74,8 @@ function quietLine(r: any): string {
   const w = r.wip ?? {};
   const where = r.branch ? `on ${esc(r.branch)}` : "on a detached head";
   const wip = !(w.local || w.origin) ? "no wip branch" : w.aheadOfMain === null || w.behindMain === null ? "wip, main not compared" : "wip, level with main";
-  const extra = [r.otherLocalBranches.length ? plural(r.otherLocalBranches.length, "other local branch", "other local branches") : "", r.problems.length ? plural(r.problems.length, "read problem") : "", r.cake === true ? "cake cut: yes" : ""].filter(Boolean);
+  const bs: string[] = r.otherLocalBranches, shown = bs.slice(0, 5).map(esc).join(", ");
+  const extra = [bs.length ? `${plural(bs.length, "other local branch", "other local branches")}: ${shown}${bs.length > 5 ? ` and ${bs.length - 5} more` : ""}` : "", r.problems.length ? plural(r.problems.length, "read problem") : "", r.cake === true ? "cake cut: yes" : ""].filter(Boolean);
   return `${esc(r.name)}: ${where}, ${wip}${extra.length ? `, ${extra.join(", ")}` : ""}${safeUrl(r.github) ? `. ${link(r.github, `${r.name} on GitHub`)}` : ""}`;
 }
 
@@ -93,7 +96,8 @@ function repoSection(r: any, attention: string[]): string {
     ? `<p>Worktrees: ${r.worktrees.length}.</p>${ul(r.worktrees.map((x: any) => `${esc(x.path.split("/").pop())} on ${x.branch ? esc(x.branch) : "a detached head"}${x.missing ? ", directory missing" : typeof x.uncommitted === "number" && x.uncommitted > 0 ? `, ${plural(x.uncommitted, "uncommitted file")}` : ""}`))}`
     : "<p>Worktrees: none.</p>";
   return `<h3>${esc(r.name)}: ${word(r.status)}</h3>`
-    + `<p>Needs attention: ${esc(attention.length ? attention.join(", ") : (r.reasons ?? []).map(word).join(", "))}.${safeUrl(r.github) ? ` ${link(r.github, `${r.name} on GitHub`)}.` : ""}</p>`
+    + `<p>Needs attention:</p>${ul((attention.length ? attention : (r.reasons ?? []).map(word)).map(esc))}`
+    + (safeUrl(r.github) ? `<p>${link(r.github, `${r.name} on GitHub`)}.</p>` : "")
     + ul(facts)
     + branches("Other local branches", r.otherLocalBranches)
     + branches("Other origin branches by Bobby (each repository should only have its wip branch; the rest are projections)", r.otherRemoteBranchesByBobby)
@@ -104,12 +108,14 @@ function repoSection(r: any, attention: string[]): string {
 function body(t: any): string {
   const repos: any[] = t.repos, goals = t.goals;
   // needs attention = the derived status is neither clean nor no-wip (collector: statusOf)
-  const busy = repos.filter((r) => !QUIET.has(r.status)), quiet = repos.filter((r) => QUIET.has(r.status));
+  const rank = (r: any) => ORDER.indexOf(r.status);
+  const busy = repos.filter((r) => !QUIET.has(r.status)).sort((a, b) => rank(a) - rank(b)), quiet = repos.filter((r) => QUIET.has(r.status));
   // the roll-up: one line per status that occurs, blocked first, with its count and the repository names (blocked: and why)
   const summary = ul([
     `${plural(repos.length, "repository", "repositories")} under ${esc(t.root)}`,
-    ...ORDER.filter((s) => repos.some((r) => r.status === s)).map((s) => {
-      const rs = repos.filter((r) => r.status === s);
+    // a repository is listed under every reason that applies (its heading keeps the first); a line appears only when something is under it
+    ...ORDER.filter((s) => repos.some((r) => (r.reasons ?? [r.status]).includes(s))).map((s) => {
+      const rs = repos.filter((r) => (r.reasons ?? [r.status]).includes(s));
       const names = s === "blocked" ? rs.map((r) => `${esc(r.name)}${r.blockedBy ? ` (${esc(r.blockedBy)})` : ""}`).join("; ") : rs.map((r) => esc(r.name)).join(", ");
       return `${LABEL[s]} (${rs.length}): ${names}`;
     }),

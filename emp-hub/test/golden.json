@@ -46,6 +46,7 @@
     "dirty",
     "needs-rebase",
     "extra-branches",
+    "unpushed",
     "ahead"
    ],
    "blockedBy": null
@@ -95,6 +96,7 @@
     "next": "Confirm the wording with Bobby; scope with Alex",
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
     "why": [
      "cycle"
     ]
@@ -108,6 +110,7 @@
     "next": "Scope first: read clax docs/superpowers/specs/2026-10-21-claxbot-design.md, find what billing exists, write the plan (what is sold, Stripe objects, entitlement check, webhooks, test mode). Decisions on price and the Stripe account are Bobby's and Alex's",
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
     "why": [
      "cycle"
     ]
@@ -121,6 +124,7 @@
     "next": "Owner undecided between Bobby and Alex: confirm, then scope. BB has consumption of a queue",
     "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
     "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
     "why": [
      "cycle"
     ]

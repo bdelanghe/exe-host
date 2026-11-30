@@ -30,4 +30,18 @@ export const validate = (root: any, s: any, v: any, path = "$"): string[] => {
   }
   return e;
 };
-export const empHubProblems = (schema: any, payload: unknown): string[] => validate(schema, schema, payload);
+// What the schema subset cannot say: each repo's status is the first of its reasons, blocked is in reasons exactly when blockedBy is a non-empty string, and an
+// unreadable repository is never also clean or no-wip.
+const consistency = (p: any): string[] => {
+  const e: string[] = [];
+  (Array.isArray(p?.repos) ? p.repos : []).forEach((r: any, i: number) => {
+    const at = `$.repos[${i}]`, rs: unknown[] = Array.isArray(r?.reasons) ? r.reasons : [];
+    if (rs.length && r.status !== rs[0]) e.push(`${at}: status ${r.status} is not the first reason ${rs[0]}`);
+    const has = typeof r?.blockedBy === "string" && r.blockedBy.length > 0;
+    if (has !== rs.includes("blocked")) e.push(`${at}: blocked is in reasons exactly when blockedBy is a non-empty string`);
+    if (r?.status === "blocked" && !has) e.push(`${at}: status blocked needs a non-empty blockedBy`);
+    if (rs.includes("unreadable") && (rs.includes("clean") || rs.includes("no-wip"))) e.push(`${at}: an unreadable repository is neither clean nor no-wip`);
+  });
+  return e;
+};
+export const empHubProblems = (schema: any, payload: unknown): string[] => { const e = validate(schema, schema, payload); return e.length ? e : consistency(payload); };

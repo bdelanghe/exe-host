@@ -153,10 +153,12 @@ test("the vendored files match vendor/VENDORED", () => {
   }
 });
 
-const repo = (name: string, o: any = {}) => ({
+// reasons default to just the status (the collector derives both; the page only reads them)
+const repo = (name: string, o: any = {}) => ({ reasons: [o.status ?? "no-wip"], ...repo0(name, o) });
+const repo0 = (name: string, o: any = {}) => ({
   name, path: `/r/${name}`, github: `https://github.com/empathic/${name}`, defaultBranch: "main", branch: "main", head: "abc1234", lastCommit: OBSERVED,
   wip: { local: false, origin: false, aheadOfMain: null, behindMain: null, aheadOfOrigin: null, behindOrigin: null },
-  uncommitted: 0, otherLocalBranches: [], otherRemoteBranchesByBobby: [], worktrees: [], problems: [], cake: false, status: "no-wip", reasons: ["no-wip"], blockedBy: null, ...o,
+  uncommitted: 0, otherLocalBranches: [], otherRemoteBranchesByBobby: [], worktrees: [], problems: [], cake: false, status: "no-wip", blockedBy: null, ...o,
 });
 const wipLevel = { local: true, origin: true, aheadOfMain: 0, behindMain: 0, aheadOfOrigin: 0, behindOrigin: 0 };
 const withRepos = (repos: any[]) => ({ ...JSON.parse(goldenRaw), repos });
@@ -174,12 +176,14 @@ test("a repository with no wip branch and nothing else is not 'needing attention
   expect(h).not.toContain("<h3>q1</h3>");
   // each real thing to act on turns it into a section of its own, and a missing wip is then said as well
   const cases: [any, string, string][] = [
-    [{ status: "dirty", uncommitted: 2 }, "dirty", "2 uncommitted files, no local wip branch"],
+    [{ status: "dirty", uncommitted: 2 }, "dirty", "<li>2 uncommitted files</li><li>no local wip branch</li>"],
     [{ status: "extra-branches", otherRemoteBranchesByBobby: ["y"] }, "extra branches", "1 other origin branch by Bobby"],
     [{ status: "ahead", wip: { ...wipLevel, aheadOfMain: 3 }, branch: "wip/bdelanghe" }, "ahead", "wip is 3 commits ahead of main"],
     [{ status: "needs-rebase", wip: { ...wipLevel, behindMain: 1 }, branch: "wip/bdelanghe" }, "needs rebase", "wip is 1 commit behind main"],
-    [{ status: "dirty", wip: wipLevel, branch: "main" }, "dirty", "checked out on main, not wip/bdelanghe"],
-    [{ status: "blocked", blockedBy: "Alex reviews the cut" }, "blocked", "blocked: Alex reviews the cut"],
+    [{ status: "off-wip", wip: { ...wipLevel, aheadOfMain: 2 }, branch: "main" }, "off wip", "checked out on main, not wip/bdelanghe"],
+    [{ status: "unpushed", wip: { ...wipLevel, aheadOfOrigin: 2 }, branch: "wip/bdelanghe" }, "unpushed", "wip is 2 commits ahead of origin&#39;s copy of it, not pushed"],
+    [{ status: "unpushed", wip: { ...wipLevel, origin: false, aheadOfMain: 1 }, branch: "wip/bdelanghe" }, "unpushed", "wip branch not on origin, not pushed"],
+    [{ status: "blocked", blockedBy: "Alex reviews the cut", reasons: ["blocked"] }, "blocked", "<li>blocked: Alex reviews the cut</li>"],
   ];
   for (const [o, label, said] of cases) {
     const x = render(withRepos([repo("busy", o)]), at(60), 900);
@@ -198,6 +202,41 @@ test("the Summary rolls the statuses up, blocked first with the reason, and each
   expect(lines).toEqual([`5 repositories under ${golden.root}`, "Blocked (1): c (wait for &lt;Alex&gt;)", "Needs rebase (2): a, b", "No wip (1): e", "Clean (1): d"]);
   expect(h).toContain("<h3>c: blocked</h3>");
   expect(h).toContain("<h3>a: needs rebase</h3>");
+});
+
+test("the roll-up lists a repository under every reason, blocked first, a line only when non-empty; the heading keeps the first", () => {
+  const h = render(withRepos([
+    repo("lobby", { status: "dirty", reasons: ["dirty", "needs-rebase", "ahead"], uncommitted: 1, wip: { ...wipLevel, behindMain: 2, aheadOfMain: 1 } }),
+    repo("toolpath", { status: "needs-rebase", reasons: ["needs-rebase"], wip: { ...wipLevel, behindMain: 1 } }),
+    repo("galaxy", { status: "blocked", reasons: ["blocked", "unpushed"], blockedBy: "Find who grants write", wip: { ...wipLevel, aheadOfOrigin: 1 } }),
+  ]), at(60), 900);
+  const lines = [...h.split("<h2>Summary</h2>")[1].split("<h2>")[0].matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
+  expect(lines).toEqual([`3 repositories under ${golden.root}`, "Blocked (1): galaxy (Find who grants write)", "Dirty (1): lobby", "Needs rebase (2): lobby, toolpath", "Unpushed (1): galaxy", "Ahead (1): lobby"]);
+  expect(h).toContain("<h3>lobby: dirty</h3>");
+  // sections run in status order: blocked, then dirty, then needs rebase
+  expect(h.indexOf("<h3>galaxy: blocked</h3>")).toBeLessThan(h.indexOf("<h3>lobby: dirty</h3>"));
+  expect(h.indexOf("<h3>lobby: dirty</h3>")).toBeLessThan(h.indexOf("<h3>toolpath: needs rebase</h3>"));
+});
+
+test("PUT /tree refuses a payload whose status contradicts its reasons or blockedBy", async () => {
+  const bad = JSON.parse(goldenRaw); bad.repos[0].status = "blocked"; bad.repos[0].reasons = ["blocked", "dirty"]; bad.repos[0].blockedBy = null;
+  const r = await mk(fresh())(put(JSON.stringify(bad)));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("blockedBy");
+});
+
+test("reasons are a short list, never a comma-joined sentence", () => {
+  const h = render(withRepos([repo("g", { status: "blocked", reasons: ["blocked", "ahead"], blockedBy: "Find who pushes it.", wip: { ...wipLevel, aheadOfMain: 4 }, branch: "wip/bdelanghe" })]), at(60), 900);
+  expect(h).toContain("<li>blocked: Find who pushes it.</li><li>wip is 4 commits ahead of main</li>");
+  expect(h).not.toContain("it., wip");
+});
+
+test("a quiet repository with other local branches names them, five at most, then 'and N more' as plain text", () => {
+  const few = render(withRepos([repo("q", { status: "clean", otherLocalBranches: ["b1", "b2"] })]), at(60), 900);
+  expect(few).toContain("2 other local branches: b1, b2");
+  const many = render(withRepos([repo("q", { status: "clean", otherLocalBranches: ["b1", "b2", "b3", "b4", "b5", "b6", "b7"] })]), at(60), 900);
+  expect(many).toContain("7 other local branches: b1, b2, b3, b4, b5 and 2 more");
+  expect(many).not.toContain("b6");
 });
 
 test("cake cut says yes, no or unknown", () => {
@@ -231,11 +270,14 @@ test("link text names the repository; a goal document link uses the goal name, o
 });
 
 test("uncommitted null (git status timed out) renders as 'unknown', not 0, and the schema accepts it", () => {
-  const g = withRepos([repo("slow", { uncommitted: null, problems: ["could not read status"], status: "dirty" })]);
+  const g = withRepos([repo("slow", { uncommitted: null, problems: ["could not read status"], status: "unreadable" })]);
   const h = render(g, at(60), 900);
   expect(h).toContain("Uncommitted files: unknown.");
   expect(h).not.toContain("Uncommitted files: 0");
-  expect(h).toContain("<h3>slow: dirty</h3>");
+  // an unreadable repository has its own section with the problem text, and is never in the quiet list
+  expect(h).toContain("<h3>slow: unreadable</h3>");
+  expect(h).toContain("<li>unreadable: could not read status</li>");
+  expect(h).not.toContain("Nothing to report");
   const schema = JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8"));
   expect(empHubProblems(schema, g)).toEqual([]);
 });
