@@ -436,7 +436,7 @@ test("health: the Summary counts repositories that pass; the rule section lists 
   expect(need).toContain("<li>off: checked out on main, not wip/bdelanghe</li>");
   expect(need).not.toContain("fails the one-branch rule:");
   expect(need).not.toContain("<li>healthy");
-  expect(need).toEndWith("<p>Passes: the other 1 repository.</p>");
+  expect(repos).toContain("<h3>Passes the one-branch rule</h3><p>The other 1 repository.</p>");
   expect(repos).not.toContain("Passes the one-branch rule");
   expect(repos).toContain("<p>The one-branch rule checks branch shape only");
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), g)).toEqual([]);
@@ -446,7 +446,7 @@ test("health: all repositories passing says so; a payload without health (an old
   const all = render(withHealth({ one: {}, two: {} }), at(60), 900);
   expect(h2section(all, "Summary")).toContain("One-branch rule: 2 of 2 repositories pass");
   expect(all).toContain("No repository fails the one-branch rule.");
-  expect(all).toContain("<p>Passes: all 2 repositories.</p>");
+  expect(all).toContain("<h3>Passes the one-branch rule</h3><p>All 2 repositories.</p>");
   const old = JSON.parse(goldenRaw); for (const r of old.repos) delete r.health;
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), old)).toEqual([]);
   const h = render(old, at(60), 900);
@@ -491,7 +491,9 @@ test("This cycle is the first section, before Summary, ordered by priority (none
   const other = h2section(h, "Other goals");
   expect(other).toContain("<p>Goal: Rest</p>");
   expect(other).not.toContain("COne");
-  expect(other.startsWith("<p>Each goal gives the outcome wanted")).toBe(true);
+  // the intro sits above the first goals on the page, once
+  expect(cyc).toContain("<p>Each goal gives the outcome wanted");
+  expect(other).not.toContain("Each goal gives");
   expect(h2section(h, "Summary")).toContain("<li>Goals: 4 this cycle; others: 1 open</li>");
 });
 

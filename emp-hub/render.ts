@@ -134,13 +134,13 @@ export function healthFacts(r: any, wipBranch: string): string[] {
   if (!h || h.ok) return [];
   const a: string[] = [];
   const n = h.extraBranchCount ?? 0;
-  if (n > 0) a.push(`${plural(n, "extra branch", "extra branches")}: ${h.extraBranches.map(esc).join(", ")}${n > h.extraBranches.length ? ` and ${n - h.extraBranches.length} more` : ""}`);
+  if (n > 0) a.push(`${plural(n, "extra branch", "extra branches")}: ${h.extraBranches.join(", ")}${n > h.extraBranches.length ? ` and ${n - h.extraBranches.length} more` : ""}`);
   if (!r.wip?.local) a.push("no local wip branch");
-  if (h.onBranch !== wipBranch) a.push(`checked out on ${h.onBranch ? esc(h.onBranch) : "a detached head"}, not ${esc(wipBranch)}`);
+  if (h.onBranch !== wipBranch) a.push(`checked out on ${h.onBranch ? h.onBranch : "a detached head"}, not ${wipBranch}`);
   if (h.stashes === null) a.push("stashes unknown"); else if (h.stashes > 0) a.push(plural(h.stashes, "stash", "stashes"));
   if (h.worktrees === null) a.push("worktrees unknown"); else if (h.worktrees > 1) a.push(plural(h.worktrees - 1, "extra worktree"));
   if (h.dirty === null) a.push("uncommitted files unknown"); else if (h.dirty > 0) a.push(plural(h.dirty, "uncommitted file"));
-  if (h.wipBehind === null) { if (r.wip?.local) a.push(`not compared with origin/${esc(r.defaultBranch)}`); } else if (h.wipBehind > 0) a.push(`${h.wipBehind} behind ${esc(r.defaultBranch)}`);
+  if (h.wipBehind === null) { if (r.wip?.local) a.push(`not compared with origin/${r.defaultBranch}`); } else if (h.wipBehind > 0) a.push(`${h.wipBehind} behind ${r.defaultBranch}`);
   if (!h.wipPushed && r.wip?.local) a.push("wip not pushed");
   if (!a.length) a.push("does not pass");
   return a;
@@ -150,8 +150,8 @@ export function healthFacts(r: any, wipBranch: string): string[] {
 function healthHtml(rated: any[], wip: string): string {
   if (!rated.length) return "";
   const bad = rated.filter((r) => !r.health.ok), good = rated.filter((r) => r.health.ok);
-  return `<p>The one-branch rule checks branch shape only: one local branch (the wip), checked out, clean, no stashes, no extra worktrees, not behind the default branch, pushed. It does not check that the code builds.</p><h3>Fails the one-branch rule</h3>` + (bad.length ? ul(bad.map((r) => `${esc(r.name)}: ${healthFacts(r, wip).join("; ")}`)) : "<p>No repository fails the one-branch rule.</p>")
-    + (good.length ? `<p>Passes: ${bad.length ? `the other ${plural(good.length, "repository", "repositories")}` : `all ${plural(good.length, "repository", "repositories")}`}.</p>` : "");
+  return `<p>The one-branch rule checks branch shape only: one local branch (the wip), checked out, clean, no stashes, no extra worktrees, not behind the default branch, pushed. It does not check that the code builds.</p><h3>Fails the one-branch rule</h3>` + (bad.length ? ul(bad.map((r) => `${esc(r.name)}: ${esc(healthFacts(r, wip).join("; "))}`)) : "<p>No repository fails the one-branch rule.</p>")
+    + (good.length ? `<h3>Passes the one-branch rule</h3><p>${bad.length ? `The other ${plural(good.length, "repository", "repositories")}` : `All ${plural(good.length, "repository", "repositories")}`}.</p>` : "");
 }
 
 function body(t: any, pageMs = NaN): string {
@@ -162,19 +162,20 @@ function body(t: any, pageMs = NaN): string {
   const busy = repos.filter((r) => !isQuiet(r)).sort((a, b) => rank(a) - rank(b)), quiet = repos.filter(isQuiet);
   // the roll-up: one line per status that occurs, blocked first, with its count and the repository names (blocked: and why)
   const rated = repos.filter((r) => r.health), failing = rated.filter((r) => !r.health.ok);
-  const items0: any[] = goals.status === "ok" ? goals.items : [], isCycle0 = (g: any) => Array.isArray(g.why) && g.why.includes("cycle");
+  const items: any[] = goals.status === "ok" ? goals.items : [];
+  // the cycle's goals (collector: why includes "cycle") are their own section, first on the page, by priority whatever their status
+  const isCycle = (g: any) => Array.isArray(g.why) && g.why.includes("cycle");
   const summary = ul([
     `${plural(repos.length, "repository", "repositories")} under ${esc(t.root)}`,
     ...(rated.length ? [`One-branch rule: ${rated.length - failing.length} of ${rated.length} repositories pass`] : []),
     // a repository is listed under every reason that applies (its heading keeps the first); a line appears only when something is under it
-    ...(items0.length ? [`Goals: ${items0.filter(isCycle0).length} this cycle; others: ${GROUPS.map((grp, gi) => [items0.filter((g: any) => !isCycle0(g) && groupOf(g.status) === gi).length, grp.toLowerCase()] as const).filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(", ") || "none"}`] : []),
+    ...(items.length ? [`Goals: ${items.filter(isCycle).length} this cycle; others: ${GROUPS.map((grp, gi) => [items.filter((g: any) => !isCycle(g) && groupOf(g.status) === gi).length, grp.toLowerCase()] as const).filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(", ") || "none"}`] : []),
     ...ORDER.filter((s) => repos.some((r) => (r.reasons ?? [r.status]).includes(s))).map((s) => {
       const rs = repos.filter((r) => (r.reasons ?? [r.status]).includes(s));
       const names = s === "blocked" ? rs.map((r) => `${esc(r.name)}${r.blockedBy ? ` (${esc(r.blockedBy)})` : ""}`).join("; ") : rs.map((r) => esc(r.name)).join(", ");
       return s === "clean" ? `Clean (${rs.length}): named under Repositories` : `${LABEL[s]} (${rs.length}): ${names}`;
     }),
   ]);
-  const items: any[] = goals.status === "ok" ? goals.items : [];
   // one anchor per goal, from its id (a clash gets a number): the goal's own item, and its place in the Context section
   const slugs = new Map<string, string>(), used = new Set<string>();
   for (const g of items) {
@@ -182,14 +183,12 @@ function body(t: any, pageMs = NaN): string {
     let k = base, n = 2; while (used.has(k)) k = `${base}-${n++}`;
     used.add(k); slugs.set(g.id, k);
   }
-  // the cycle's goals (collector: why includes "cycle") are their own section, first on the page, by priority whatever their status
-  const isCycle = (g: any) => Array.isArray(g.why) && g.why.includes("cycle");
   const cycle = items.filter(isCycle).sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity) || String(a.id).localeCompare(String(b.id))), rest = items.filter((g) => !isCycle(g));
   const li = (g: any, showStatus: boolean) => `<li id="goal-${slugs.get(g.id)}">${goalItem(g, slugs.get(g.id)!, showStatus, pageMs)}</li>`;
   const GOAL_INTRO = "<p>Each goal gives the outcome wanted, then Next (the action to take), then its facts. Goal text is written by a person or an agent and can be older than the repository facts, which are read from git every round; each goal says when its text was written. An owner whose name starts with work- or personal- is a fleet agent seat, not a person.</p>";
-  const cycleHtml = cycle.length ? `<h2>This cycle</h2><p>The goals set at cycle planning, in priority order (the meeting is under Meetings). A status of open means not started.</p><ul>${cycle.map((g) => li(g, true)).join("")}</ul>` : "";
+  const cycleHtml = cycle.length ? `<h2>This cycle</h2><p>The goals set at cycle planning, in priority order${Array.isArray(t.meetings) && t.meetings.length ? " (the meeting is under Meetings)" : ""}. A status of open means not started.</p>${GOAL_INTRO}<ul>${cycle.map((g) => li(g, true)).join("")}</ul>` : "";
   const goalsHtml = goals.status === "ok"
-    ? (rest.length ? GOAL_INTRO + GROUPS.map((grp, gi) => {
+    ? (rest.length ? (cycle.length ? "" : GOAL_INTRO) + GROUPS.map((grp, gi) => {
         const of = rest.filter((g) => groupOf(g.status) === gi);
         return of.length ? `<h3>${grp}</h3><ul>${of.map((g) => li(g, gi >= 3)).join("")}</ul>` : "";
       }).join("") : cycle.length ? "<p>No other goals.</p>" : "<p>No Empathic goals.</p>") + (goals.note ? `<p>${esc(goals.note)}</p>` : "")
