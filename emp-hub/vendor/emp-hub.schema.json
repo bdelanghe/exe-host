@@ -16,6 +16,8 @@
     "repos": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/repo" } },
     "notRepos": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/text" } },
     "goals": { "$ref": "#/$defs/goals" },
+    "meetings": { "description": "Optional. The Meetings that a listed goal relates to (facto: Goal -relates-> Meeting), newest first. Absent from payloads of collectors that predate it.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/meeting" } },
+    "meetingsStatus": { "description": "Optional. Whether the meetings read worked, apart from the goals read.", "$ref": "#/$defs/readStatus" },
     "links": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/link" } }
   },
   "$defs": {
@@ -76,10 +78,29 @@
         "otherRemoteBranchesByBobby": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/text" } },
         "worktrees": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/worktree" } },
         "problems": { "type": "array", "maxItems": 2000, "items": { "type": "string", "maxLength": 2000 } },
+        "health": { "description": "Optional. The one-branch rule's facts, derived from the local git reads (no network). ok is true only when: exactly one local branch, it is the wip branch, the main checkout is on it and clean, zero stashes, one worktree, wip not behind origin/<default>, local wip equal to origin's wip.", "$ref": "#/$defs/health" },
         "cake": { "description": "Whether the checkout holds a cake plan, cake's default plan file cake/slice/pr.toml.", "type": "boolean" },
         "status": { "description": "The one derived status word: the first of reasons (a consistency rule the checker enforces, schema-check.ts).", "$ref": "#/$defs/status" },
         "reasons": { "description": "Every status that applies, in the order of the status enum; clean only when none other does; never no-wip or clean for an unreadable repository. Contains blocked exactly when blockedBy is a non-empty string.", "type": "array", "minItems": 1, "maxItems": 10, "items": { "$ref": "#/$defs/status" } },
         "blockedBy": { "description": "The text of the blocked facto Goal(s) that block this repository (id naming empathic-<repo> or empathic/<repo>, or an explicit repo property); null unless blocked.", "$ref": "#/$defs/maybeString" }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branches", "extraBranches", "extraBranchCount", "worktrees", "stashes", "dirty", "onBranch", "wipAhead", "wipBehind", "wipPushed", "ok"],
+      "properties": {
+        "branches": { "$ref": "#/$defs/maybeCount" },
+        "extraBranches": { "description": "Local branch names other than the wip, at most 20.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/text" } },
+        "extraBranchCount": { "$ref": "#/$defs/count" },
+        "worktrees": { "description": "All worktrees, the main checkout included.", "$ref": "#/$defs/maybeCount" },
+        "stashes": { "$ref": "#/$defs/maybeCount" },
+        "dirty": { "description": "git status lines in the main checkout; null when unread.", "$ref": "#/$defs/maybeCount" },
+        "onBranch": { "$ref": "#/$defs/maybeString" },
+        "wipAhead": { "$ref": "#/$defs/maybeCount" },
+        "wipBehind": { "$ref": "#/$defs/maybeCount" },
+        "wipPushed": { "type": "boolean" },
+        "ok": { "type": "boolean" }
       }
     },
     "goal": {
@@ -96,7 +117,30 @@
         "doc": { "$ref": "#/$defs/maybeString" },
         "observedAt": { "$ref": "#/$defs/maybeString" },
         "repo": { "description": "An explicit repo property on the goal (names the repository it is about), else null.", "$ref": "#/$defs/maybeString" },
-        "why": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/text" } }
+        "why": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/text" } },
+        "priority": { "description": "Optional. The goal's priority property, an integer; lower comes first, none last.", "type": ["integer", "null"] },
+        "context": { "description": "Optional. The goal's `said` property: what was said that started it. Shown in the page's Context section.", "$ref": "#/$defs/maybeString" },
+        "surface": { "description": "Optional. The goal's `surface` property (emp-hub asks for a place on this page).", "$ref": "#/$defs/maybeString" }
+      }
+    },
+    "readStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "note"],
+      "properties": { "status": { "enum": ["ok", "unavailable"] }, "note": { "type": "string", "maxLength": 2000 } }
+    },
+    "meeting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "startTime", "summary", "notesUrl", "recordingUrl", "goals"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "name": { "$ref": "#/$defs/text" },
+        "startTime": { "$ref": "#/$defs/maybeString" },
+        "summary": { "$ref": "#/$defs/maybeString" },
+        "notesUrl": { "$ref": "#/$defs/maybeString" },
+        "recordingUrl": { "$ref": "#/$defs/maybeString" },
+        "goals": { "description": "Ids of the listed goals that relate to this meeting.", "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/text" } }
       }
     },
     "goals": {
