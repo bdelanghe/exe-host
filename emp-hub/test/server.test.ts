@@ -248,6 +248,41 @@ test("a goal screen: Do next is the Next text, the document is the first door, t
   expect(h).toContain(`href="/"`); // Home
 });
 
+test("a goal's text dated later than the page's git reads says the record's clock is wrong, not just 'before'; older text still says how much older", () => {
+  const g = JSON.parse(goldenRaw);
+  g.goals.items = [
+    { id: "goal:future", name: "Future", status: "open", account: "work", owner: "bobby", next: "x", doc: null, observedAt: "2026-11-30T06:00:00Z", repo: null, why: ["cycle"] }, // old: 14h before at(0)
+    { id: "goal:clock-wrong", name: "Clock wrong", status: "open", account: "work", owner: "bobby", next: "x", doc: null, observedAt: "2026-11-30T20:05:00Z", repo: null, why: ["cycle"] }, // 5 min after at(0)'s git-read time
+  ];
+  const h0 = renderRoute(g, "/goal/future", at(0), 900).html;
+  expect(h0).toContain("14 hours before this page's git reads");
+  const h1 = renderRoute(g, "/goal/clock-wrong", at(0), 900).html;
+  expect(h1).toContain("a time later than this page's git reads, so the record's clock is wrong");
+  // a trivial lead (clock skew under a minute) is not an error
+  const close = JSON.parse(goldenRaw);
+  close.goals.items = [{ id: "goal:close", name: "Close", status: "open", account: "work", owner: "bobby", next: "x", doc: null, observedAt: "2026-11-30T20:00:30Z", repo: null, why: ["cycle"] }];
+  expect(renderRoute(close, "/goal/close", at(0), 900).html).not.toContain("clock is wrong");
+});
+
+test("a cycle goal is matched to the hub owner by an exact comma-split token, not a substring", () => {
+  const g = JSON.parse(goldenRaw);
+  g.goals.items = [
+    { id: "goal:a", name: "A", status: "open", account: "work", owner: "Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 1 },
+    { id: "goal:b", name: "B", status: "open", account: "work", owner: "Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 2 },
+    // this owner string contains "Alex Kesling" as a substring of a longer phrase, not as its own comma-split token: must not match
+    { id: "goal:c", name: "C", status: "open", account: "work", owner: "Not Alex Kesling At All", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 3 },
+    // this owner string has the real token alongside another, comma-separated: must match
+    { id: "goal:d", name: "D", status: "open", account: "work", owner: "Robert DeLanghe, Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 4 },
+  ];
+  const h = renderRoute(g, "/", at(60), 900).html;
+  // hub owner derives to "Alex Kesling" (3 occurrences: a, b, d); A, B and D are on Home; C is not
+  const order = [...h.matchAll(/<li class="thing">[\s\S]*?<b>([^<]+)<\/b>/g)].map((m) => m[1]);
+  expect(order).toContain("A");
+  expect(order).toContain("B");
+  expect(order).toContain("D");
+  expect(order).not.toContain("C");
+});
+
 test("a goal with a related meeting that has notes gets a door straight to the external notes URL; no /meeting screen exists", () => {
   const g = JSON.parse(goldenRaw);
   const slug = "cycle-2026-11-30-claxbot-ability-to-pay";

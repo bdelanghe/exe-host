@@ -121,9 +121,11 @@ function buildModel(t: any) {
 
   // The hub owner: the most frequently named single person across this cycle's goals' owner strings, split on commas (exactly that, nothing cleverer:
   // the collector should send an explicit `owner` field later instead of this being inferred from free-text owner strings). A tie keeps whichever name
-  // was first seen, in priority order. No cycle goals = no derivable owner = section (b) of Home is empty.
+  // was first seen, in priority order. No cycle goals = no derivable owner = section (b) of Home is empty. Matching is against the exact trimmed
+  // token, not a substring: "Alex Kesling" must not match "Robert DeLanghe or Alex Kesling"'s other half by accident, but it must match its own token.
+  const ownerTokens = (owner: unknown): string[] => String(owner ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const ownerCounts = new Map<string, number>();
-  for (const g of cycle) for (const tok of String(g.owner ?? "").split(",").map((s) => s.trim()).filter(Boolean)) ownerCounts.set(tok, (ownerCounts.get(tok) ?? 0) + 1);
+  for (const g of cycle) for (const tok of ownerTokens(g.owner)) ownerCounts.set(tok, (ownerCounts.get(tok) ?? 0) + 1);
   let hubOwner: string | null = null, best = 0;
   for (const [k, v] of ownerCounts) if (v > best) { best = v; hubOwner = k; }
 
@@ -131,7 +133,7 @@ function buildModel(t: any) {
   // (b) repositories needing attention, (c) this cycle's goals owned by the hub owner (by priority, already `cycle`'s own sort order), deduplicated.
   const blockedGoals = items.filter((g: any) => g.status === "blocked");
   const needsRepos = repos.filter(repoNeedsAttention);
-  const ownedCycle = hubOwner ? cycle.filter((g: any) => typeof g.owner === "string" && g.owner.includes(hubOwner!)) : [];
+  const ownedCycle = hubOwner ? cycle.filter((g: any) => ownerTokens(g.owner).includes(hubOwner!)) : [];
   const neededSeen = new Set<string>();
   const needed: any[] = [...blockedGoals, ...needsRepos, ...ownedCycle].filter((it: any) => {
     const key = repoIndexByRef.has(it) ? `r:${repoIndexByRef.get(it)}` : `g:${it.id}`;
@@ -332,7 +334,9 @@ function renderGoal(m: Model, slug: string, pageMs: number, staleNotice: string)
   const notesUrl = m.meetingNotesUrlForGoal.get(entry[0]);
   if (notesUrl) things.push(tile("Meeting notes", extLink(notesUrl, `Meeting notes for ${g.name}`)));
   const writtenMs = Date.parse(g.observedAt ?? ""), lag = pageMs - writtenMs;
-  const older = Number.isFinite(lag) && lag > 6 * 3600 * 1000 ? `, ${ago(lag).replace(" ago", "")} before this page's git reads` : "";
+  // say so when the text is much older than the git reads, and also when it is dated later than them (not just older but newer than "now": the
+  // record's clock is wrong, not merely stale). A small amount of lead (up to a minute) is normal clock skew, not an error.
+  const older = !Number.isFinite(lag) ? "" : lag > 6 * 3600 * 1000 ? `, ${ago(lag).replace(" ago", "")} before this page's git reads` : lag < -60 * 1000 ? ", a time later than this page's git reads, so the record's clock is wrong" : "";
   const repo = typeof g.repo === "string" ? m.repos.find((r: any) => r.name === g.repo) : null;
   const repoFact = g.repo ? (repo && repoNeedsAttention(repo) ? `Repository: ${door(hrefRepo(m.slugOfRepo(repo)), repo.name, "")}.` : `Repository: ${esc(g.repo)}.`) : "";
   things.push(tile("Facts", `Status: ${g.status ? esc(g.status) : "unknown"}. Owner: ${esc(g.owner ?? "unknown")}.${Number.isInteger(g.priority) ? ` Priority: ${g.priority}.` : ""} Text written: ${when(g.observedAt)}${older}.${repoFact ? ` ${repoFact}` : ""}`));
