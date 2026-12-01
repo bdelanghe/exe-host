@@ -20,6 +20,14 @@ export const ago = (ms: number): string => {
   if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
   return `${Math.round(s / 86400)} days ago`;
 };
+// The facto record of a repository (label Repo, name "<owner>/<name>"), as a link to facto's query page with the read filled in. The base is the payload's own
+// facto link (collector: LINKS), so the page names no host of its own; no facto link or no GitHub URL = no link.
+export const factoRepoLink = (r: any, links: any[] | undefined): string => {
+  const base = safeUrl((links ?? []).find((l: any) => l?.name === "facto")?.url), m = typeof r.github === "string" ? r.github.match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)$/) : null;
+  if (!base || !m || /['\\]/.test(m[1])) return "";
+  const q = `MATCH (n:Repo) WHERE n.name = '${m[1]}' RETURN n, properties(n) AS p`;
+  return link(`${base.replace(/\/+$/, "")}/?${new URLSearchParams({ graph: "pkg", lang: "cypher", q })}`, `${r.name} in facto`);
+};
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const ul = (items: string[]) => (items.length ? `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` : "");
 
@@ -70,16 +78,16 @@ export function attentionOf(r: any, wipBranch: string): string[] {
 }
 
 // one line for a repository with nothing to report: its name, its short state, its link
-function quietLine(r: any): string {
+function quietLine(r: any, links?: any[]): string {
   const w = r.wip ?? {};
   const where = r.branch ? `on ${esc(r.branch)}` : "on a detached head";
   const wip = !(w.local || w.origin) ? "no wip branch" : w.aheadOfMain === null || w.behindMain === null ? "wip, main not compared" : w.aheadOfMain > 0 ? `wip ${plural(w.aheadOfMain, "commit")} ahead of main${w.origin ? ", on origin" : ", local only"}` : `wip, level with main${w.local && !w.origin ? ", local only (nothing to push)" : ""}`;
   const bs: string[] = r.otherLocalBranches, shown = bs.slice(0, 5).map(esc).join(", ");
   const extra = [bs.length ? `${plural(bs.length, "other local branch", "other local branches")}: ${shown}${bs.length > 5 ? ` and ${bs.length - 5} more` : ""}` : "", r.problems.length ? plural(r.problems.length, "read problem") : "", r.cake === true ? "cake cut: yes" : ""].filter(Boolean);
-  return `${esc(r.name)}: ${where}, ${wip}${extra.length ? `, ${extra.join(", ")}` : ""}${safeUrl(r.github) ? `. ${link(r.github, `${r.name} on GitHub`)}` : ""}`;
+  return `${esc(r.name)}: ${where}, ${wip}${extra.length ? `, ${extra.join(", ")}` : ""}${safeUrl(r.github) ? `. ${link(r.github, `${r.name} on GitHub`)}` : ""}${factoRepoLink(r, links) ? ` ${factoRepoLink(r, links)}` : ""}`;
 }
 
-function repoSection(r: any, attention0: string[], wipBranch = ""): string {
+function repoSection(r: any, attention0: string[], wipBranch = "", links?: any[]): string {
   // nothing to act on from the status, yet the section exists: it fails the one-branch rule, so the rule's own facts are what needs attention
   const attention = attention0.length ? attention0 : healthFacts(r, wipBranch);
   const w = r.wip ?? {};
@@ -99,7 +107,7 @@ function repoSection(r: any, attention0: string[], wipBranch = ""): string {
     : "<p>Worktrees: none.</p>";
   return `<h3>${esc(r.name)}: ${CALM.has(r.status) ? "fails the one-branch rule" : word(r.status)}</h3>`
     + `<p>Needs attention:</p>${ul((attention.length ? attention : (r.reasons ?? []).map(word)).map(esc))}`
-    + (safeUrl(r.github) ? `<p>${link(r.github, `${r.name} on GitHub`)}.</p>` : "")
+    + (safeUrl(r.github) ? `<p>${link(r.github, `${r.name} on GitHub`)}.${factoRepoLink(r, links) ? ` ${factoRepoLink(r, links)}.` : ""}</p>` : "")
     + ul(facts)
     + branches("Other local branches", r.otherLocalBranches)
     + branches("Other origin branches by Bobby (each repository should only have its wip branch; the rest are projections)", r.otherRemoteBranchesByBobby)
@@ -212,7 +220,7 @@ function body(t: any, pageMs = NaN): string {
   const others = t.notRepos.length ? `<h2>Other directories</h2><p>Directories under ${esc(t.root)} that are not git repositories: ${esc(t.notRepos.join(", "))}.</p>` : "";
   return cycleHtml + `<h2>Summary</h2>${summary}`
     + `<h2>${cycle.length ? "Other goals" : "Goals"}</h2>${goalsHtml}`
-    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${healthHtml(rated, t.wipBranch)}${busy.map((r) => repoSection(r, attentionOf(r, t.wipBranch), t.wipBranch)).join("")}${quiet.length ? `<h3>Nothing to report</h3>${ul(quiet.map(quietLine))}` : ""}`
+    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${healthHtml(rated, t.wipBranch)}${busy.map((r) => repoSection(r, attentionOf(r, t.wipBranch), t.wipBranch, t.links)).join("")}${quiet.length ? `<h3>Nothing to report</h3>${ul(quiet.map((r) => quietLine(r, t.links)))}` : ""}`
     + others
     + `<h2>Links</h2>${ul(t.links.map((l: any) => `${link(l.url, l.name)}${l.note ? `: ${esc(l.note)}` : ""}`))}`
     + meetingsHtml + contextHtml;
