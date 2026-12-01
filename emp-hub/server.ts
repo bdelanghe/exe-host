@@ -1,16 +1,17 @@
-// The Empathic hub page host (svc:emp-hub): phobos PUSHES one JSON payload to PUT /tree (programs/emp-hub/collect.ts in bdelanghe/home); GET / renders the
-// last good payload with render.ts; GET /healthz says ok and the payload's age. It fetches nothing and holds no credential. Same shape as fleet/server.ts.
+// The Empathic hub page host (svc:emp-hub): phobos PUSHES one JSON payload to PUT /tree (programs/emp-hub/collect.ts in bdelanghe/home); GET <path> renders
+// the last good payload as one of render.ts's screens; GET /healthz says ok and the payload's age. It fetches nothing and holds no credential. Same shape
+// as fleet/server.ts, now routed: this file only parses the pathname and calls render.ts.
 //   - Listens on 127.0.0.1 only (host networking). `tailscale serve` terminates TLS and sets Tailscale-User-Login; that header is trusted only because
 //     nothing but loopback reaches this port. OWNER_LOGIN (default empty) is the one login allowed to write: empty refuses every write.
-//   - PUT /tree: owner header, size cap (MAX_BYTES), JSON, schema (vendor/emp-hub.schema.json), a render check, then an atomic replace of $STATE/tree.json.
-//   - GET /: the last good payload, never a blank or error page. It always says when it was observed; past STALE_AFTER seconds (default 900, 15 minutes)
-//     it says "Last seen <time>" in a status notice above the content. No payload yet = "Last seen: never". A stored payload that fails to render serves the
-//     notice page (200).
-//   - HEAD / answers like GET / without a body.
+//   - PUT /tree: owner header, size cap (MAX_BYTES), JSON, schema (vendor/emp-hub.schema.json), a render check (every screen reachable from the menu must
+//     render without throwing), then an atomic replace of $STATE/tree.json.
+//   - GET <path>, HEAD <path>: the last good payload's screen at that route, never a blank or error page. It always says when it was observed; past
+//     STALE_AFTER seconds (default 900, 15 minutes) it says "Last seen <time>" in a status notice above the content. No payload yet = "Last seen: never".
+//     A stored payload that fails to render serves the notice page (200). An unknown route, or one that resolves to nothing, is a 404 screen.
 //   - Every response carries X-Content-Type-Options: nosniff and Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'. The page loads no script, font or image.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { empHubProblems } from "./vendor/schema-check.ts";
-import { page } from "./render.ts";
+import { crawlAll, renderRoute } from "./render.ts";
 
 export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number };
 export const config = (env: Record<string, string | undefined> = process.env, now = () => Date.now()): Config => ({
@@ -26,9 +27,9 @@ const text = (body: string, status = 200) => new Response(body, { status, header
 // one log line for a refused write: the login seen, control characters stripped, 80 characters at most
 const seen = (v: string | null) => (v === null ? "(none)" : v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 80));
 
-// the page for a stored payload (or none) at `nowMs`: a payload that passes the schema but cannot be rendered serves the notice page
-export function render(tree: any | null, nowMs: number, staleAfter: number): string {
-  try { return page(tree, nowMs, staleAfter); } catch { return page(tree, nowMs, staleAfter, true); }
+// the screen for a stored payload (or none) at `pathname`, at `nowMs`: a payload that passes the schema but cannot be rendered serves the notice page
+export function render(tree: any | null, pathname: string, nowMs: number, staleAfter: number): { status: 200 | 404; html: string } {
+  return renderRoute(tree, pathname, nowMs, staleAfter);
 }
 
 async function readCapped(req: Request, max: number): Promise<string | null> {
@@ -64,17 +65,17 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     try { tree = JSON.parse(raw); } catch { return text("not JSON\n", 400); }
     const problems = empHubProblems(c.schema, tree);
     if (problems.length) return text(`schema: ${problems.slice(0, 10).join("; ")}\n`, 422);
-    try { page(tree as any, c.now(), c.staleAfter); } catch (e) { return text(`payload passes the schema but cannot be rendered: ${String((e as Error).message).slice(0, 120)}\n`, 422); }
+    try { crawlAll(tree as any, c.now(), c.staleAfter); } catch (e) { return text(`payload passes the schema but cannot be rendered: ${String((e as Error).message).slice(0, 120)}\n`, 422); }
     mkdirSync(c.state, { recursive: true });
     writeFileSync(`${treePath(c)}.tmp`, raw);
     renameSync(`${treePath(c)}.tmp`, treePath(c));
     return text("stored\n");
   }
-  if ((pathname === "/" || pathname === "/index.html") && (req.method === "GET" || req.method === "HEAD")) {
-    const html = render(readTree(c), c.now(), c.staleAfter);
+  if (req.method === "GET" || req.method === "HEAD") {
+    const { status, html } = render(readTree(c), pathname, c.now(), c.staleAfter);
     const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" };
     // HEAD answers like GET, without the body (content-length says how long the body would be)
-    return req.method === "HEAD" ? new Response(null, { headers: { ...headers, "content-length": String(Buffer.byteLength(html)) } }) : new Response(html, { headers });
+    return req.method === "HEAD" ? new Response(null, { status, headers: { ...headers, "content-length": String(Buffer.byteLength(html)) } }) : new Response(html, { status, headers });
   }
   return text("not found\n", 404);
 };
