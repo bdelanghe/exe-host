@@ -437,7 +437,6 @@ test("health: the Summary counts repositories that pass; the rule section lists 
   expect(need).not.toContain("fails the one-branch rule:");
   expect(need).not.toContain("<li>healthy");
   expect(repos).toContain("<h3>Passes the one-branch rule</h3><p>The other 1 repository.</p>");
-  expect(repos).not.toContain("Passes the one-branch rule");
   expect(repos).toContain("<p>The one-branch rule checks branch shape only");
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), g)).toEqual([]);
 });
