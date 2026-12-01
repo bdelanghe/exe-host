@@ -544,3 +544,16 @@ test("a quiet repository level with main whose wip is local only reads 'local on
   const h = render(withRepos([repo("loc", { status: "clean", reasons: ["clean"], wip: { ...wipLevel, origin: false }, branch: "wip/bdelanghe" })]), at(60), 900);
   expect(section(h, "Nothing to report")).toContain("loc: on wip/bdelanghe, wip, level with main, local only (nothing to push)");
 });
+
+test("each repository links to its facto record through the payload's own facto link; none without that link or a GitHub URL", async () => {
+  const { factoRepoLink } = await import("../render.ts");
+  const links = [{ name: "facto", url: "https://facto.example/" }];
+  const a = factoRepoLink({ name: "clax", github: "https://github.com/empathic/clax" }, links);
+  expect(a).toStartWith('<a href="https://facto.example/?graph=pkg&amp;lang=cypher&amp;q=MATCH+%28n%3ARepo%29+WHERE+n.name+%3D+%27empathic%2Fclax%27');
+  expect(a).toEndWith(">clax in facto</a>");
+  expect(factoRepoLink({ name: "clax", github: "https://github.com/empathic/clax" }, [])).toBe("");
+  expect(factoRepoLink({ name: "clax", github: null }, links)).toBe("");
+  expect(factoRepoLink({ name: "x", github: "https://github.com/o/it's" }, links)).toBe("");
+  const h = render(golden, at(60), 900);
+  expect(h).toContain(" in facto</a>");
+});
