@@ -26,10 +26,10 @@ const count = (h: string, re: RegExp) => (h.match(re) ?? []).length;
 test("a fresh payload renders: one h1, an h2 per section, an h3 per repository, the observedAt, no notice", () => {
   const h = render(golden, at(60), 900);
   expect(count(h, /<h1>/g)).toBe(1);
-  expect([...h.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual(["Summary", "Goals", "Repositories", "Other directories", "Links", "Meetings", "Context"]);
-  // alpha has things to act on and gets its own h3; beta has nothing to report and is one line under "Nothing to report"
+  expect([...h.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual(["This cycle", "Summary", "Other goals", "Repositories", "Other directories", "Links", "Meetings", "Context"]);
+  // alpha has things to act on and gets its own h3; beta's status is only no-wip, but its health fails the one-branch rule, so it has a section too
   expect(h).toContain("<h3>alpha: dirty</h3>");
-  expect(h).not.toMatch(/<h3>beta/);
+  expect(h).toContain("<h3>beta: fails the one-branch rule</h3>");
   // the Summary is the roll-up: a line per status with its count and the names, nothing for a status no repository has
   const summary = h.split("<h2>Summary</h2>")[1].split("<h2>")[0];
   expect(summary).toContain("<li>Dirty (1): alpha</li>");
@@ -178,7 +178,6 @@ test("a repository with no wip branch and nothing else is not 'needing attention
   const cases: [any, string, string][] = [
     [{ status: "dirty", uncommitted: 2 }, "dirty", "<li>2 uncommitted files</li><li>no local wip branch</li>"],
     [{ status: "extra-branches", otherRemoteBranchesByBobby: ["y"] }, "extra branches", "1 other origin branch by Bobby"],
-    [{ status: "ahead", wip: { ...wipLevel, aheadOfMain: 3 }, branch: "wip/bdelanghe" }, "ahead", "wip is 3 commits ahead of main"],
     [{ status: "needs-rebase", wip: { ...wipLevel, behindMain: 1 }, branch: "wip/bdelanghe" }, "needs rebase", "wip is 1 commit behind main"],
     [{ status: "off-wip", wip: { ...wipLevel, aheadOfMain: 2 }, branch: "main" }, "off wip", "checked out on main, not wip/bdelanghe"],
     [{ status: "unpushed", wip: { ...wipLevel, aheadOfOrigin: 2 }, branch: "wip/bdelanghe" }, "unpushed", "wip is 2 commits ahead of origin&#39;s copy of it, not pushed"],
@@ -199,7 +198,7 @@ test("the Summary rolls the statuses up, blocked first with the reason, and each
     repo("c", { status: "blocked", reasons: ["blocked"], blockedBy: "wait for <Alex>" }), repo("d", { status: "clean", reasons: ["clean"] }), repo("e"),
   ]), at(60), 900);
   const lines = [...h.split("<h2>Summary</h2>")[1].split("<h2>")[0].matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
-  expect(lines).toEqual([`5 repositories under ${golden.root}`, "Blocked (1): c (wait for &lt;Alex&gt;)", "Needs rebase (2): a, b", "No wip (1): e", "Clean (1): d"]);
+  expect(lines).toEqual([`5 repositories under ${golden.root}`, "Goals: 3 this cycle; others: 1 in progress", "Blocked (1): c (wait for &lt;Alex&gt;)", "Needs rebase (2): a, b", "No wip (1): e", "Clean (1): named under Repositories"]);
   expect(h).toContain("<h3>c: blocked</h3>");
   expect(h).toContain("<h3>a: needs rebase</h3>");
 });
@@ -211,7 +210,7 @@ test("the roll-up lists a repository under every reason, blocked first, a line o
     repo("galaxy", { status: "blocked", reasons: ["blocked", "unpushed"], blockedBy: "Find who grants write", wip: { ...wipLevel, aheadOfOrigin: 1 } }),
   ]), at(60), 900);
   const lines = [...h.split("<h2>Summary</h2>")[1].split("<h2>")[0].matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
-  expect(lines).toEqual([`3 repositories under ${golden.root}`, "Blocked (1): galaxy (Find who grants write)", "Dirty (1): lobby", "Needs rebase (2): lobby, toolpath", "Unpushed (1): galaxy", "Ahead (1): lobby"]);
+  expect(lines).toEqual([`3 repositories under ${golden.root}`, "Goals: 3 this cycle; others: 1 in progress", "Blocked (1): galaxy (Find who grants write)", "Dirty (1): lobby", "Needs rebase (2): lobby, toolpath", "Unpushed (1): galaxy", "Work on the wip (1): lobby"]);
   expect(h).toContain("<h3>lobby: dirty</h3>");
   // sections run in status order: blocked, then dirty, then needs rebase
   expect(h.indexOf("<h3>galaxy: blocked</h3>")).toBeLessThan(h.indexOf("<h3>lobby: dirty</h3>"));
@@ -227,7 +226,8 @@ test("PUT /tree refuses a payload whose status contradicts its reasons or blocke
 
 test("reasons are a short list, never a comma-joined sentence", () => {
   const h = render(withRepos([repo("g", { status: "blocked", reasons: ["blocked", "ahead"], blockedBy: "Find who pushes it.", wip: { ...wipLevel, aheadOfMain: 4 }, branch: "wip/bdelanghe" })]), at(60), 900);
-  expect(h).toContain("<li>blocked: Find who pushes it.</li><li>wip is 4 commits ahead of main</li>");
+  expect(h).toContain("<p>Needs attention:</p><ul><li>blocked: Find who pushes it.</li></ul>");
+  expect(h).not.toContain("wip is 4 commits ahead of main");
   expect(h).not.toContain("it., wip");
 });
 
@@ -327,9 +327,12 @@ test("goals are grouped under a heading per status group, in the payload's order
     goal({ id: "goal:d", name: "D", status: "done" }),
   ]), at(60), 900);
   const goals = h2section(h, "Goals");
+  expect(h).not.toContain("<h2>This cycle</h2>");
+  expect(h).not.toContain("<h2>Other goals</h2>");
+  expect(goals.startsWith("<p>Each goal gives the outcome wanted")).toBe(true);
   expect([...goals.matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1])).toEqual(["In progress", "Open", "Blocked", "Other status", "Done"]);
   const p = goals.split("<h3>Open</h3>")[0];
-  expect(p).toContain(`<li id="goal-p"><p>Goal (the outcome wanted): P</p><p>Next: do x</p><p>Facts: Owner: bobby. Priority: 1. Repository: clax. Observed: <time datetime="2026-11-30T19:00:00Z">30 Nov 2026, 19:00 UTC</time>.</p><p><a href="https://example.test/p.md">Document</a> <a href="#context-p">Context</a></p></li>`);
+  expect(p).toContain(`<li id="goal-p"><p>Goal: P</p><p>Next: do x</p><p>Facts: Owner: bobby. Priority: 1. Repository: clax. Text written: <time datetime="2026-11-30T19:00:00Z">30 Nov 2026, 19:00 UTC</time>.</p><p><a href="https://example.test/p.md">Document</a> <a href="#context-p">Context</a></p></li>`);
   expect(goals).toContain("Next: none recorded.");
   expect(goals).toContain("Facts: Status: waiting-on-bobby. Owner: bobby.");
   expect(goals).toContain("Facts: Status: done. Owner: bobby.");
@@ -343,8 +346,8 @@ test("a payload without the new fields (an older collector) renders with Goals a
   for (const x of g.goals.items) { delete x.priority; delete x.context; delete x.surface; }
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), g)).toEqual([]);
   const h = render(g, at(60), 900);
-  expect([...h.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual(["Summary", "Goals", "Repositories", "Other directories", "Links"]);
-  expect(h).toContain("Goal (the outcome wanted):");
+  expect([...h.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual(["This cycle", "Summary", "Other goals", "Repositories", "Other directories", "Links"]);
+  expect(h).toContain("<p>Goal: ");
   expect(h).not.toContain("Priority:");
   expect(h).not.toContain(">Context<");
 });
@@ -360,7 +363,7 @@ test("a payload with context and meetings renders the Context section, the Meeti
   expect(ctx).toContain(`<h3 id="context-${slug}">`);
   expect(ctx).toContain(`<blockquote><p>`);
   expect(ctx).toContain(`<a href="#goal-${slug}">Back to the goal</a>`);
-  expect(h2section(h, "Goals")).toContain(`<a href="#context-${slug}">Context</a>`);
+  expect(h2section(h, "This cycle") + h2section(h, "Other goals")).toContain(`<a href="#context-${slug}">Context</a>`);
   const m = h2section(h, "Meetings");
   expect(m).toContain("<h3>Cycle Planning</h3>");
   expect(m).toContain("<p>Date: <time datetime=\"2026-11-30T13:00:00-05:00\">30 Nov 2026, 18:00 UTC</time></p>");
@@ -389,7 +392,7 @@ test("a meetings read that failed says so under Meetings and leaves the goals", 
   const g = JSON.parse(goldenRaw); g.meetings = []; g.meetingsStatus = { status: "unavailable", note: "facto answered 503" };
   const h = render(g, at(60), 900);
   expect(h2section(h, "Meetings")).toContain("Meetings could not be read this time: facto answered 503.");
-  expect(h2section(h, "Goals")).toContain("Goal (the outcome wanted):");
+  expect(h2section(h, "Other goals")).toContain("<p>Goal: ");
 });
 
 test("PUT /tree accepts a payload with the new fields and one without, and rejects a wrong-typed priority", async () => {
@@ -409,7 +412,7 @@ const withHealth = (hs: Record<string, any>) => {
   return g;
 };
 
-test("health: the Summary counts repositories that pass; Needs attention lists each failing repository with its specific facts, then those that pass", () => {
+test("health: the Summary counts repositories that pass; the rule section lists each failing repository with its specific facts, then says how many pass", () => {
   const g = withHealth({
     healthy: {},
     extra: { branches: 4, extraBranches: ["a", "b"], extraBranchCount: 2 },
@@ -423,17 +426,18 @@ test("health: the Summary counts repositories that pass; Needs attention lists e
   const h = render(g, at(60), 900);
   expect(h2section(h, "Summary")).toContain("<li>One-branch rule: 1 of 8 repositories pass</li>");
   const repos = h2section(h, "Repositories");
-  const need = repos.split("<h3>Needs attention</h3>")[1].split("<h3>")[0];
-  expect(need).toContain("<li>extra: fails the one-branch rule: 2 extra branches: a, b</li>");
-  expect(need).toContain("<li>stashed: fails the one-branch rule: 3 stashes</li>");
-  expect(need).toContain("<li>worktree: fails the one-branch rule: 2 extra worktrees</li>");
-  expect(need).toContain("<li>dirty: fails the one-branch rule: 4 uncommitted files</li>");
-  expect(need).toContain("<li>behind: fails the one-branch rule: 4 behind main</li>");
-  expect(need).toContain("<li>unpushed: fails the one-branch rule: wip not pushed</li>");
-  expect(need).toContain("<li>off: fails the one-branch rule: checked out on main, not wip/bdelanghe</li>");
-  expect(need).not.toContain("healthy");
-  expect(repos.split("<h3>Passes the one-branch rule</h3>")[1].split("<h3>")[0]).toBe("<ul><li>healthy: passes</li></ul>");
-  expect(repos.indexOf("<h3>Needs attention</h3>")).toBeLessThan(repos.indexOf("<h3>Passes the one-branch rule</h3>"));
+  const need = repos.split("<h3>Fails the one-branch rule</h3>")[1].split("<h3>")[0];
+  expect(need).toContain("<li>extra: 2 extra branches: a, b</li>");
+  expect(need).toContain("<li>stashed: 3 stashes</li>");
+  expect(need).toContain("<li>worktree: 2 extra worktrees</li>");
+  expect(need).toContain("<li>dirty: 4 uncommitted files</li>");
+  expect(need).toContain("<li>behind: 4 behind main</li>");
+  expect(need).toContain("<li>unpushed: wip not pushed</li>");
+  expect(need).toContain("<li>off: checked out on main, not wip/bdelanghe</li>");
+  expect(need).not.toContain("fails the one-branch rule:");
+  expect(need).not.toContain("<li>healthy");
+  expect(repos).toContain("<h3>Passes the one-branch rule</h3><p>The other 1 repository.</p>");
+  expect(repos).toContain("<p>The one-branch rule checks branch shape only");
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), g)).toEqual([]);
 });
 
@@ -441,17 +445,102 @@ test("health: all repositories passing says so; a payload without health (an old
   const all = render(withHealth({ one: {}, two: {} }), at(60), 900);
   expect(h2section(all, "Summary")).toContain("One-branch rule: 2 of 2 repositories pass");
   expect(all).toContain("No repository fails the one-branch rule.");
+  expect(all).toContain("<h3>Passes the one-branch rule</h3><p>All 2 repositories.</p>");
   const old = JSON.parse(goldenRaw); for (const r of old.repos) delete r.health;
   expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), old)).toEqual([]);
   const h = render(old, at(60), 900);
   expect(h).not.toContain("One-branch rule");
-  expect(h).not.toContain("<h3>Needs attention</h3>");
+  expect(h).not.toContain("<h3>Fails the one-branch rule</h3>");
   expect(h).toContain("<h3>alpha: dirty</h3>");
 });
 
 test("health: the golden carries health from the collector, and alpha fails it for the reasons the fixture has", () => {
   expect(golden.repos.every((r: any) => r.health && typeof r.health.ok === "boolean")).toBe(true);
   const h = render(golden, at(60), 900);
-  expect(h).toContain("<li>alpha: fails the one-branch rule: ");
+  expect(h).toContain("<li>alpha: ");
+  expect(h).not.toContain("fails the one-branch rule: ");
   expect(h).toMatch(/One-branch rule: 0 of 2 repositories pass/);
+});
+
+// ---- the new page text: This cycle, stale goal text, quiet ahead repositories, stashes
+test("a fresh page says 'Observed <time> on <host>.' with no relative age; the age stays in the stale notice", () => {
+  const h = render(golden, at(60), 900);
+  expect(h).toContain(`<p>Observed <time datetime="${OBSERVED}">30 Nov 2026, 20:00 UTC</time> on ${golden.host}.</p>`);
+  expect(h).not.toContain("ago");
+  expect(render(golden, at(901), 900)).toContain("15 minutes ago");
+});
+
+test("This cycle is the first section, before Summary, ordered by priority (none last) then id, each with its Status; the rest go under Other goals", () => {
+  const h = render(withGoals([
+    goal({ id: "goal:z-none", name: "ZNone", status: "open", why: ["cycle"] }),
+    goal({ id: "goal:b-two", name: "BTwo", status: "in-progress", priority: 2, why: ["cycle"] }),
+    goal({ id: "goal:a-none", name: "ANone", status: "blocked", why: ["cycle"] }),
+    goal({ id: "goal:c-one", name: "COne", status: "done", priority: 1, why: ["cycle"] }),
+    goal({ id: "goal:rest", name: "Rest", status: "open" }),
+  ]), at(60), 900);
+  const heads = [...h.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1]);
+  expect(heads.slice(0, 3)).toEqual(["This cycle", "Summary", "Other goals"]);
+  expect(heads).not.toContain("Goals");
+  const cyc = h2section(h, "This cycle");
+  expect([...cyc.matchAll(/<p>Goal: ([^<]+)<\/p>/g)].map((m) => m[1])).toEqual(["COne", "BTwo", "ANone", "ZNone"]);
+  expect(cyc).toContain("Facts: Status: done. Owner: bobby. Priority: 1.");
+  expect(cyc).toContain("Facts: Status: in-progress.");
+  expect(cyc).not.toContain("<h3>");
+  expect(cyc).not.toContain("Rest");
+  const other = h2section(h, "Other goals");
+  expect(other).toContain("<p>Goal: Rest</p>");
+  expect(other).not.toContain("COne");
+  // the intro sits above the first goals on the page, once
+  expect(cyc).toContain("<p>Each goal gives the outcome wanted");
+  expect(other).not.toContain("Each goal gives");
+  expect(h2section(h, "Summary")).toContain("<li>Goals: 4 this cycle; others: 1 open</li>");
+});
+
+test("only cycle goals: Other goals says there are none; the Summary Goals line counts them", () => {
+  const h = render(withGoals([goal({ id: "goal:c", name: "C", why: ["cycle"] })]), at(60), 900);
+  expect(h2section(h, "Other goals")).toBe("<p>No other goals.</p>");
+  expect(h2section(h, "Summary")).toContain("<li>Goals: 1 this cycle; others: none</li>");
+  const none = withGoals([]);
+  expect(h2section(render(none, at(60), 900), "Summary")).not.toContain("Goals:");
+});
+
+test("a goal's text more than 6 hours older than the page's git reads says how much older; a newer one does not", () => {
+  const h = render(withGoals([
+    goal({ id: "goal:old", name: "Old", observedAt: "2026-11-30T06:00:00Z" }),
+    goal({ id: "goal:edge", name: "Edge", observedAt: "2026-11-30T14:30:00Z" }),
+    goal({ id: "goal:new", name: "New", observedAt: "2026-11-30T15:00:00Z" }),
+  ]), at(0), 900);
+  const old = h.split('<li id="goal-old">')[1].split("</li>")[0];
+  expect(old).toContain(`Text written: <time datetime="2026-11-30T06:00:00Z">30 Nov 2026, 06:00 UTC</time>, 14 hours before this page's git reads.`);
+  expect(h.split('<li id="goal-edge">')[1].split("</li>")[0]).not.toContain("before this page");
+  expect(h.split('<li id="goal-new">')[1].split("</li>")[0]).not.toContain("before this page");
+  expect(count(h, /before this page's git reads/g)).toBe(1);
+});
+
+test("a repository that fails only on stashes has its own section, headed 'fails the one-branch rule', listing the stashes", () => {
+  const g = withRepos([repo("stashy", { status: "clean", reasons: ["clean"], wip: wipLevel, branch: "wip/bdelanghe", health: { ...okHealth, stashes: 3, ok: false } })]);
+  const h = render(g, at(60), 900);
+  expect(h).toContain("<h3>stashy: fails the one-branch rule</h3>");
+  expect(section(h, "stashy: fails the one-branch rule")).toContain("<p>Needs attention:</p><ul><li>3 stashes</li></ul>");
+  expect(h).not.toContain("Nothing to report");
+  expect(h).toContain("<li>stashy: 3 stashes</li>");
+  // extra worktrees from health are listed too
+  const w = render(withRepos([repo("wt", { status: "ahead", reasons: ["ahead"], wip: { ...wipLevel, aheadOfMain: 1 }, branch: "wip/bdelanghe", health: { ...okHealth, worktrees: 3, ok: false } })]), at(60), 900);
+  expect(w).toContain("<h3>wt: fails the one-branch rule</h3>");
+  expect(w).toContain("<li>2 extra worktrees</li>");
+});
+
+test("a healthy repository whose only status is 'ahead' is one line under Nothing to report, and wip being ahead is no attention item", () => {
+  for (const health of [okHealth, undefined]) {
+    const h = render(withRepos([repo("ahd", { status: "ahead", reasons: ["ahead"], wip: { ...wipLevel, aheadOfMain: 1 }, branch: "wip/bdelanghe", health })]), at(60), 900);
+    expect(section(h, "Nothing to report")).toContain("<li>ahd: on wip/bdelanghe, wip 1 commit ahead of main, on origin.");
+    expect(h).not.toContain("<h3>ahd:");
+    expect(h).not.toContain("Needs attention");
+    expect(h2section(h, "Summary")).toContain("<li>Work on the wip (1): ahd</li>");
+  }
+});
+
+test("a quiet repository level with main whose wip is local only reads 'local only (nothing to push)'", () => {
+  const h = render(withRepos([repo("loc", { status: "clean", reasons: ["clean"], wip: { ...wipLevel, origin: false }, branch: "wip/bdelanghe" })]), at(60), 900);
+  expect(section(h, "Nothing to report")).toContain("loc: on wip/bdelanghe, wip, level with main, local only (nothing to push)");
 });
