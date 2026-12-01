@@ -105,14 +105,61 @@ function repoSection(r: any, attention: string[]): string {
     + (r.problems.length ? `<p>Read problems: ${esc(r.problems.join("; "))}.</p>` : "");
 }
 
+// The goal groups, in page order (collector: statusGroup): in-progress, open, blocked, anything else, done or closed.
+const GROUPS = ["In progress", "Open", "Blocked", "Other status", "Done"];
+const groupOf = (status: unknown): number => { const s = String(status ?? "").toLowerCase(); return s === "in-progress" ? 0 : s === "open" ? 1 : s === "blocked" ? 2 : s === "done" || s === "closed" ? 4 : 3; };
+
+// One goal: its name (the outcome wanted), Next (the action to take), one line of facts, the document, and the way to its Context. Each paragraph says what it is.
+// `showStatus`: the group heading names the status for the first three groups only.
+function goalItem(g: any, slug: string, showStatus: boolean): string {
+  const facts = [
+    showStatus ? `Status: ${esc(g.status ?? "unknown")}.` : "",
+    `Owner: ${esc(g.owner ?? "unknown")}.`,
+    Number.isInteger(g.priority) ? `Priority: ${g.priority}.` : "",
+    g.repo ? `Repository: ${esc(g.repo)}.` : "",
+    `Observed: ${when(g.observedAt)}.`,
+  ].filter(Boolean).join(" ");
+  const doc = g.doc ? (safeUrl(g.doc) ? link(g.doc, isZulip(g.doc) ? "Planning topic" : "Document") : `Document: ${esc(g.doc)}`) : "";
+  const ctx = typeof g.context === "string" && g.context ? `<a href="#context-${slug}">Context</a>` : "";
+  return `<p>Goal (the outcome wanted): ${esc(g.name)}</p><p>Next: ${g.next ? esc(g.next) : "none recorded."}</p><p>Facts: ${facts}</p>${doc || ctx ? `<p>${[doc, ctx].filter(Boolean).join(" ")}</p>` : ""}`;
+}
+
+// The one-branch rule (collector: health): why a repository fails it, as plain facts; [] = it passes. A payload from an older collector has no health.
+export function healthFacts(r: any, wipBranch: string): string[] {
+  const h = r.health;
+  if (!h || h.ok) return [];
+  const a: string[] = [];
+  const n = h.extraBranchCount ?? 0;
+  if (n > 0) a.push(`${plural(n, "extra branch", "extra branches")}: ${h.extraBranches.map(esc).join(", ")}${n > h.extraBranches.length ? ` and ${n - h.extraBranches.length} more` : ""}`);
+  if (!r.wip?.local) a.push("no local wip branch");
+  if (h.onBranch !== wipBranch) a.push(`checked out on ${h.onBranch ? esc(h.onBranch) : "a detached head"}, not ${esc(wipBranch)}`);
+  if (h.stashes === null) a.push("stashes unknown"); else if (h.stashes > 0) a.push(plural(h.stashes, "stash", "stashes"));
+  if (h.worktrees === null) a.push("worktrees unknown"); else if (h.worktrees > 1) a.push(plural(h.worktrees - 1, "extra worktree"));
+  if (h.dirty === null) a.push("uncommitted files unknown"); else if (h.dirty > 0) a.push(plural(h.dirty, "uncommitted file"));
+  if (h.wipBehind === null) { if (r.wip?.local) a.push(`not compared with origin/${esc(r.defaultBranch)}`); } else if (h.wipBehind > 0) a.push(`${h.wipBehind} behind ${esc(r.defaultBranch)}`);
+  if (!h.wipPushed && r.wip?.local) a.push("wip not pushed");
+  if (!a.length) a.push("does not pass");
+  return a;
+}
+
+// Under Repositories, before the per-repository sections: who fails the one-branch rule and why, then who passes. The words carry the meaning.
+function healthHtml(rated: any[], wip: string): string {
+  if (!rated.length) return "";
+  const bad = rated.filter((r) => !r.health.ok), good = rated.filter((r) => r.health.ok);
+  return `<h3>Needs attention</h3>` + (bad.length ? ul(bad.map((r) => `${esc(r.name)}: fails the one-branch rule: ${healthFacts(r, wip).join("; ")}`)) : "<p>No repository fails the one-branch rule.</p>")
+    + (good.length ? `<h3>Passes the one-branch rule</h3>${ul(good.map((r) => `${esc(r.name)}: passes`))}` : "");
+}
+
 function body(t: any): string {
   const repos: any[] = t.repos, goals = t.goals;
   // needs attention = the derived status is neither clean nor no-wip (collector: statusOf)
   const rank = (r: any) => ORDER.indexOf(r.status);
   const busy = repos.filter((r) => !QUIET.has(r.status)).sort((a, b) => rank(a) - rank(b)), quiet = repos.filter((r) => QUIET.has(r.status));
   // the roll-up: one line per status that occurs, blocked first, with its count and the repository names (blocked: and why)
+  const rated = repos.filter((r) => r.health), failing = rated.filter((r) => !r.health.ok);
   const summary = ul([
     `${plural(repos.length, "repository", "repositories")} under ${esc(t.root)}`,
+    ...(rated.length ? [`One-branch rule: ${rated.length - failing.length} of ${rated.length} repositories pass`] : []),
     // a repository is listed under every reason that applies (its heading keeps the first); a line appears only when something is under it
     ...ORDER.filter((s) => repos.some((r) => (r.reasons ?? [r.status]).includes(s))).map((s) => {
       const rs = repos.filter((r) => (r.reasons ?? [r.status]).includes(s));
@@ -120,18 +167,41 @@ function body(t: any): string {
       return `${LABEL[s]} (${rs.length}): ${names}`;
     }),
   ]);
+  const items: any[] = goals.status === "ok" ? goals.items : [];
+  // one anchor per goal, from its id (a clash gets a number): the goal's own item, and its place in the Context section
+  const slugs = new Map<string, string>(), used = new Set<string>();
+  for (const g of items) {
+    const base = String(g.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^goal-/, "") || "goal";
+    let k = base, n = 2; while (used.has(k)) k = `${base}-${n++}`;
+    used.add(k); slugs.set(g.id, k);
+  }
   const goalsHtml = goals.status === "ok"
-    ? (goals.items.length ? goals.items.map((g: any) => `<h3>${esc(g.name)}</h3>${ul([
-        `Status: ${esc(g.status ?? "unknown")}. Account: ${esc(g.account ?? "unknown")}${g.owner ? `. Owner: ${esc(g.owner)}` : ""}.`,
-        g.next ? `Next: ${esc(g.next)}` : "",
-        g.doc ? (safeUrl(g.doc) ? `Document: ${link(g.doc, isZulip(g.doc) ? "Planning topic" : g.name)}` : `Document: ${esc(g.doc)}`) : "",
-        `Listed because: ${esc(g.why.join(", "))}. Goal id ${esc(g.id)}.`,
-      ].filter(Boolean))}`).join("") : "<p>No Empathic goals.</p>") + (goals.note ? `<p>${esc(goals.note)}</p>` : "")
+    ? (items.length ? GROUPS.map((grp, gi) => {
+        const of = items.filter((g) => groupOf(g.status) === gi);
+        return of.length ? `<h3>${grp}</h3><ul>${of.map((g) => `<li id="goal-${slugs.get(g.id)}">${goalItem(g, slugs.get(g.id)!, gi >= 3)}</li>`).join("")}</ul>` : "";
+      }).join("") : "<p>No Empathic goals.</p>") + (goals.note ? `<p>${esc(goals.note)}</p>` : "")
     : `<p>Goals could not be read this time: ${esc(goals.note)}.</p>`;
+  const nameOf = new Map<string, string>(items.map((g) => [g.id, g.name]));
+  const goalLink = (id: string) => (slugs.has(id) ? `<a href="#goal-${slugs.get(id)}">${esc(nameOf.get(id))}</a>` : esc(id));
+  // Meetings: written only when there is one to show or the read failed (an older collector sends neither)
+  const meetings: any[] = Array.isArray(t.meetings) ? t.meetings : [];
+  const meetingsHtml = meetings.length
+    ? `<h2>Meetings</h2><p>Meetings that a goal above relates to, newest first.</p>` + meetings.map((m: any) => `<h3>${esc(m.name)}</h3>`
+      + `<p>Date: ${when(m.startTime)}</p>`
+      + (m.summary ? `<p>Summary: ${esc(m.summary)}</p>` : "")
+      + (safeUrl(m.notesUrl) || safeUrl(m.recordingUrl) ? `<p>${[safeUrl(m.notesUrl) ? link(m.notesUrl, "Notes") : "", safeUrl(m.recordingUrl) ? link(m.recordingUrl, "Recording") : ""].filter(Boolean).join(" ")}</p>` : "")
+      + `<p>Goals from this meeting:</p>${ul(m.goals.map((id: string) => goalLink(id)))}`).join("")
+    : t.meetingsStatus?.status === "unavailable" ? `<h2>Meetings</h2><p>Meetings could not be read this time: ${esc(t.meetingsStatus.note)}.</p>` : "";
+  // Context: what was said when a goal was set, one entry per goal that has it, each with its way back
+  const withContext = items.filter((g) => typeof g.context === "string" && g.context);
+  const contextHtml = withContext.length
+    ? `<h2>Context</h2><p>What was said when each goal was set. Reference, not a task: the task is the goal's Next line.</p>` + withContext.map((g) => `<h3 id="context-${slugs.get(g.id)}">${esc(g.name)}</h3><p>Said:</p><blockquote><p>${esc(g.context)}</p></blockquote><p><a href="#goal-${slugs.get(g.id)}">Back to the goal</a></p>`).join("")
+    : "";
   const others = t.notRepos.length ? `<h2>Other directories</h2><p>Directories under ${esc(t.root)} that are not git repositories: ${esc(t.notRepos.join(", "))}.</p>` : "";
   return `<h2>Summary</h2>${summary}`
     + `<h2>Goals</h2>${goalsHtml}`
-    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${busy.map((r) => repoSection(r, attentionOf(r, t.wipBranch))).join("")}${quiet.length ? `<h3>Nothing to report</h3>${ul(quiet.map(quietLine))}` : ""}`
+    + `<h2>Repositories</h2><p>${esc(t.authorRule)}.</p>${healthHtml(rated, t.wipBranch)}${busy.map((r) => repoSection(r, attentionOf(r, t.wipBranch))).join("")}${quiet.length ? `<h3>Nothing to report</h3>${ul(quiet.map(quietLine))}` : ""}`
     + others
-    + `<h2>Links</h2>${ul(t.links.map((l: any) => `${link(l.url, l.name)}${l.note ? `: ${esc(l.note)}` : ""}`))}`;
+    + `<h2>Links</h2>${ul(t.links.map((l: any) => `${link(l.url, l.name)}${l.note ? `: ${esc(l.note)}` : ""}`))}`
+    + meetingsHtml + contextHtml;
 }
