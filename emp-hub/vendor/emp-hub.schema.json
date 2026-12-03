@@ -19,7 +19,7 @@
     "meetings": { "description": "Optional. The Meetings that a listed goal relates to (facto: Goal -relates-> Meeting), newest first. Absent from payloads of collectors that predate it.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/meeting" } },
     "meetingsStatus": { "description": "Optional. Whether the meetings read worked, apart from the goals read.", "$ref": "#/$defs/readStatus" },
     "links": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/link" } },
-    "pulse": { "description": "Optional. The organisation's GitHub activity (goal:emp-hub-github-pulse), from the poller's local state file (programs/emp-hub/pulse.ts). Absent when there is no state file and from payloads of collectors that predate it.", "$ref": "#/$defs/pulse" }
+    "pulse": { "description": "Optional. The organisation's GitHub activity (goal:emp-hub-github-pulse), from the poller's local state file (programs/emp-hub/pulse.ts). Present only when the collector runs with PULSE_SEND=1 AND the state file exists; absent otherwise, and from payloads of collectors that predate it.", "$ref": "#/$defs/pulse" }
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
@@ -152,9 +152,9 @@
       "required": ["id", "actor", "kind", "repository", "branch", "time", "link", "summary"],
       "properties": {
         "id": { "type": "string", "maxLength": 40, "pattern": "^activity:github:[0-9]{1,20}$" },
-        "actor": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$" },
+        "actor": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(\\[bot\\])?$" },
         "kind": { "enum": ["push", "branch", "tag", "pull-request", "review", "comment", "issue", "release", "repository", "other"] },
-        "repository": { "description": "owner/name; neither segment is dots only.", "type": "string", "maxLength": 201, "pattern": "^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$" },
+        "repository": { "description": "owner/name; neither segment is dots only.", "type": "string", "maxLength": 201, "pattern": "^[A-Za-z0-9_.-]{0,99}[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{0,99}[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$" },
         "branch": { "description": "The branch the event is on (a push, a created or deleted branch, a pull request's head); null when none.", "type": ["string", "null"], "minLength": 1, "maxLength": 255 },
         "time": { "$ref": "#/$defs/instant" },
         "link": { "type": "string", "maxLength": 2000, "pattern": "^https://github\\.com/[^\\s\"'<>]+$" },

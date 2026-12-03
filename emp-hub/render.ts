@@ -185,8 +185,10 @@ const dimLabel = (dim: Dim, key: string, clash: Set<string> = new Set()): string
   if (dim === "kind") return Object.hasOwn(KIND_LABEL, key) ? KIND_LABEL[key] : key;
   if (dim !== "repo") return key;
   const short = key.split("/").pop() || key;
-  return clash.has(short) ? key : short;
+  return clash.has(short.toLowerCase()) ? key : short;
 };
+// " since <time>", or nothing when the payload's since is null (never "since unknown")
+const sinceOf = (pu: { since: unknown }): string => (typeof pu.since === "string" && pu.since ? ` since ${when(pu.since)}` : "");
 function pulseModel(pu: any) {
   if (!pu || typeof pu !== "object") return null;
   if (pu.status !== "ok") return pu.status === "unavailable" ? { unavailableNote: typeof pu.note === "string" ? pu.note : "" } : null;
@@ -196,7 +198,8 @@ function pulseModel(pu: any) {
   for (const dim of ["repo", "person", "kind"] as Dim[]) {
     const tally: { key: string; count: number }[] = (Array.isArray(pu[DIM_TALLY[dim]]) ? pu[DIM_TALLY[dim]] : []).filter((x: any) => typeof x?.key === "string" && Number.isInteger(x?.count));
     const shorts = new Map<string, number>();
-    if (dim === "repo") for (const x of tally) { const s = x.key.split("/").pop() || x.key; shorts.set(s, (shorts.get(s) ?? 0) + 1); }
+    // compared without case: Alpha and alpha sound the same to a screen reader
+    if (dim === "repo") for (const x of tally) { const s = (x.key.split("/").pop() || x.key).toLowerCase(); shorts.set(s, (shorts.get(s) ?? 0) + 1); }
     const clash = new Set([...shorts].filter(([, n]) => n > 1).map(([s]) => s));
     const used = new Set<string>(), slugOf = new Map<string, string>(), keyOf = new Map<string, string>(), labelOf = new Map<string, string>();
     // a kind's slug is the kind itself (push, pull-request); a repository's its label (short name, or owner/name on a clash); a person's the login
@@ -364,7 +367,7 @@ function renderHome(m: Model, t: any, staleNotice: string): string {
   // the Pulse door lives in this line, so Home never gains a seventh thing; an unavailable pulse is a line with no door (no screen to enter)
   const pu = m.pulse;
   const pulseLine = !pu ? "" : "acts" in pu
-    ? `<a href="${hrefPulse()}">Pulse</a>: ${pu.truncated ? `the newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")} since ${when(pu.since)}.`
+    ? `<a href="${hrefPulse()}">Pulse</a>: ${pu.truncated ? `the newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")}${sinceOf(pu)}.`
     : `Pulse: not available.${pu.unavailableNote ? ` ${esc(pu.unavailableNote)}` : ""}`;
   const infoParagraph = `<p>This cycle: ${plural(cycleCount, "goal")}, ${started} started. ${cycleCount ? `<a href="${hrefCycle()}">This cycle</a>.` : ""} ${everythingElse}${pulseLine ? ` ${pulseLine}` : ""}</p>`;
 
@@ -518,7 +521,7 @@ function renderPulse(m: Model, pageNo: number, staleNotice: string): string {
   return screen({
     title: `Pulse (${pageNo} of ${p.pages})`,
     h1: pageNo === 1 ? "Pulse" : `Pulse, page ${pageNo}`,
-    lede: `${pu.truncated ? `The newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")} across the organisation since ${when(pu.since)}, newest first. ${pulseRead(pu)}`,
+    lede: `${pu.truncated ? `The newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")} across the organisation${sinceOf(pu)}, newest first. ${pulseRead(pu)}`,
     staleNotice,
     things: activityThings(p.slice),
     nav: pagedNav({ back: [hrefHome(), "Home"], hrefAt: hrefPulse, pageNo, pages: p.pages, total: pu.acts.length, unit: "event", extra: pulseDoors() }),
@@ -551,7 +554,7 @@ function renderPulseBy(m: Model, dim: Dim, slug: string, pageNo: number, staleNo
   return screen({
     title: `Pulse: ${label} (${pageNo} of ${p.pages})`,
     h1: pageNo === 1 ? `Pulse: ${label}` : `Pulse: ${label}, page ${pageNo}`,
-    lede: `${what} since ${when(pu.since)}, newest first. ${pulseRead(pu)}`,
+    lede: `${what}${sinceOf(pu)}, newest first. ${pulseRead(pu)}`,
     staleNotice,
     things: activityThings(p.slice),
     nav: pagedNav({ back: [hrefPulseIndex(dim, Math.floor(Math.max(0, at) / PAGE) + 1), DIM_WORDS[dim].title.replace("Pulse by", "By")], hrefAt: (n) => hrefPulseBy(dim, slug, n), pageNo, pages: p.pages, total: list.length, unit: "event", extra: [[hrefPulse(), "Pulse"]] }),

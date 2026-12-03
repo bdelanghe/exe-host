@@ -12,8 +12,10 @@ export const validate = (root: any, s: any, v: any, path = "$"): string[] => {
   const e: string[] = [];
   if (t === "string") {
     if (s.minLength && v.length < s.minLength) e.push(`${path}: shorter than ${s.minLength}`);
-    if (s.maxLength !== undefined && v.length > s.maxLength) e.push(`${path}: longer than ${s.maxLength}`);
-    if (s.pattern && !new RegExp(s.pattern).test(v)) e.push(`${path}: does not match ${s.pattern}`);
+    const tooLong = s.maxLength !== undefined && v.length > s.maxLength;
+    if (tooLong) e.push(`${path}: longer than ${s.maxLength}`);
+    // a string already over its length bound is not matched against the pattern: one long value must not cost a regex's worst case
+    if (s.pattern && !tooLong && !new RegExp(s.pattern).test(v)) e.push(`${path}: does not match ${s.pattern}`);
   }
   if ((t === "integer" || t === "number") && s.minimum !== undefined && v < s.minimum) e.push(`${path}: below ${s.minimum}`);
   if (t === "array") {

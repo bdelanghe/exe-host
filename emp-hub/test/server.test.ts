@@ -655,3 +655,20 @@ test("an activity whose link is not safe links to its repository on GitHub inste
 test("a drill-in has a door straight back to Pulse", () => {
   for (const p of ["/pulse/repo/alpha", "/pulse/person/ben-example", "/pulse/kind/push"]) expect(renderRoute(golden, p, at(60), 900).html, p).toContain(`<a href="/pulse">Pulse</a>`);
 });
+
+// ---- second review fixes (2026-12-03)
+test("a short-name clash is found whatever the case: x/Alpha beside empathic/alpha both read owner/name", () => {
+  const g = withPulse([act(0, { repository: "x/Alpha" }), act(1, { repository: "empathic/alpha" })]);
+  const idx = renderRoute(g, "/pulse/repos", at(60), 900).html;
+  expect([...idx.matchAll(/<a class="door" href="[^"]+"><b>([^<]+)<\/b>/g)].map((x) => x[1]).sort()).toEqual(["empathic/alpha", "x/Alpha"]);
+  crawl(g, at(60), 900);
+});
+
+test("an ok pulse whose since is null says no 'since' clause, on Home and on its screens", () => {
+  const g = withPulse([act(0)], { since: null });
+  for (const p of ["/", "/pulse", "/pulse/repo/alpha"]) {
+    const h = renderRoute(g, p, at(60), 900).html;
+    expect(h, p).not.toContain("since unknown");
+  }
+  expect(renderRoute(g, "/", at(60), 900).html).toContain(`<a href="/pulse">Pulse</a>: 1 GitHub event.`);
+});
