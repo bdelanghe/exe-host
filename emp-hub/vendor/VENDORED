@@ -1,4 +1,4 @@
-home 9f90bb36d8007bbd3c41fb96c38ca9da1e8e5763
+home d1cf71a89391921523ddf5e1539cabd99f73843b
 vendor/emp-hub.schema.json 4852da4f3c8b958568f6c677c7c31c8227fd8849
 vendor/schema-check.ts fc16b720832f77c720e1bc09b30144632a037902
-test/golden.json 92521423c68c191c1d6fb598a7e683ae8982a941
+test/golden.json cb32f7427e54d8c099350bcbfb77d8ebf5ee9a82

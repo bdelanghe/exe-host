@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config, handler, render } from "../server.ts";
-import { crawlAll, factoRepoLink, parseRoute, renderRoute } from "../render.ts";
+import { changelingDiffLink, crawlAll, factoRepoLink, parseRoute, renderRoute } from "../render.ts";
 import { empHubProblems } from "../vendor/schema-check.ts";
 
 const here = import.meta.dir;
@@ -335,6 +335,49 @@ test("factoRepoLink: a link only through the payload's own facto link, and only 
   expect(a).toEndWith(">clax in facto</a>");
   expect(factoRepoLink({ name: "clax", github: "https://github.com/empathic/clax" }, [])).toBe("");
   expect(factoRepoLink({ name: "clax", github: null }, links)).toBe("");
+});
+
+test("changelingDiffLink: the wip diff against the default branch, only with the Changeling link, a GitHub URL, a wip on origin and ahead of main", () => {
+  const links = [{ name: "Changeling", url: "https://changeling.example/" }];
+  const repo = (over: any = {}) => ({ name: "clax", github: "https://github.com/empathic/clax", defaultBranch: "main", wip: { origin: true, aheadOfMain: 2 }, ...over });
+  const want = '<a href="https://changeling.example/gh/empathic/clax/compare/main...wip/bdelanghe">clax wip diff in Changeling</a>';
+  expect(changelingDiffLink(repo(), links, "wip/bdelanghe")).toBe(want);
+  // each of the conditions on its own
+  expect(changelingDiffLink(repo({ wip: { origin: false, aheadOfMain: 2 } }), links, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo({ wip: { origin: true, aheadOfMain: 0 } }), links, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo({ wip: undefined }), links, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo(), [{ name: "facto", url: "https://facto.example/" }], "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo(), undefined, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo(), [{ name: "Changeling", url: "javascript:alert(1)" }], "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo({ github: null }), links, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo({ defaultBranch: "" }), links, "wip/bdelanghe")).toBe("");
+  expect(changelingDiffLink(repo({ defaultBranch: undefined }), links, "wip/bdelanghe")).toBe("");
+  // a slash in the branch name stays a slash; other characters are encoded
+  expect(changelingDiffLink(repo({ defaultBranch: "release/1.x" }), links, "wip/bob+1")).toContain("/compare/release/1.x...wip/bob%2B1\"");
+  // a hostile branch name gives no link, and never markup
+  for (const bad of ['wip/"><script>alert(1)</script>', "wip/a b", "wip/a\nb", "wip/../main", "wip//x", "/wip", "wip/", "", undefined, "wip/a'b", "wip/a#b", "wip/a?b", "wip/a%2fb"]) {
+    expect(changelingDiffLink(repo(), links, bad)).toBe("");
+  }
+  expect(changelingDiffLink(repo({ defaultBranch: "ma in" }), links, "wip/bdelanghe")).toBe("");
+  // names Changeling refuses or a browser would collapse: HEAD, a dot-only segment, a `..` or `.git` repository
+  for (const bad of ["HEAD", ".", "wip/."]) expect(changelingDiffLink(repo(), links, bad)).toBe("");
+  expect(changelingDiffLink(repo({ defaultBranch: "." }), links, "wip/bdelanghe")).toBe("");
+  for (const gh of ["https://github.com/empathic/..", "https://github.com/../alpha", "https://github.com/empathic/alpha.git"]) expect(changelingDiffLink(repo({ github: gh }), links, "wip/bdelanghe")).toBe("");
+});
+
+test("a repository screen carries the Changeling tile after facto when the wip is on origin and ahead, and not otherwise; an older payload still renders", () => {
+  const g = JSON.parse(goldenRaw);
+  const h = renderRoute(g, "/repo/alpha", at(60), 900).html;
+  const order = [...h.matchAll(/<li class="thing">[\s\S]*?<b>([^<]+)<\/b>/g)].map((m) => m[1]);
+  expect(order.indexOf("Changeling")).toBe(order.indexOf("facto") + 1);
+  expect(h).toContain("/gh/empathic/alpha/compare/main...wip/bdelanghe\">alpha wip diff in Changeling</a>");
+  const off = JSON.parse(goldenRaw); off.repos[0].wip.origin = false;
+  expect(renderRoute(off, "/repo/alpha", at(60), 900).html).not.toContain("Changeling");
+  const none = JSON.parse(goldenRaw); none.links = none.links.filter((l: any) => l.name !== "Changeling");
+  expect(renderRoute(none, "/repo/alpha", at(60), 900).html).not.toContain("wip diff in Changeling");
+  const old = JSON.parse(goldenRaw); delete old.links; for (const r of old.repos) delete r.wip;
+  expect(renderRoute(old, "/repo/alpha", at(60), 900).status).toBe(200);
+  expect(() => crawlAll(old, at(60), 900)).not.toThrow();
 });
 
 // ---- performance: the PUT check builds the model once and crawls every screen; this cut has only a few dozen screens even at schema bounds, so a
