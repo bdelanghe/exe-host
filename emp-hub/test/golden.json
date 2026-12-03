@@ -225,6 +225,11 @@
    "note": "the knowledge graph"
   },
   {
+   "name": "Changeling",
+   "url": "https://changeling.tail556f5b.ts.net",
+   "note": "diffs"
+  },
+  {
    "name": "Pathbase",
    "url": "http://pathbase.localhost",
    "note": "local sessions, this Mac only"

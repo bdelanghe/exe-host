@@ -55,6 +55,24 @@ export const factoRepoLink = (r: any, links: any[] | undefined): string => {
   return extLink(`${base.replace(/\/+$/, "")}/?${new URLSearchParams({ graph: "pkg", lang: "cypher", q })}`, `${r.name} in facto`);
 };
 
+// A branch name as URL path segments: each segment encoded, the `/` between them kept (Changeling writes `wip/bdelanghe` as is). null for anything that is
+// not a plain branch name: not a string, empty, a `..`, an empty segment, or a segment with anything but letters, digits, `_`, `.`, `+`, `@` and `-`
+// (so whitespace, quotes, angle brackets and `#?%` never reach the URL; the encoding is a second guard).
+const branchPath = (b: unknown): string | null =>
+  typeof b === "string" && b !== "HEAD" && !b.includes("..") && b.split("/").every((s) => /^[\w.+@-]+$/.test(s) && !/^\.+$/.test(s)) ? b.split("/").map(encodeURIComponent).join("/") : null;
+
+// The repository's wip diff against its default branch in Changeling (<base>/gh/<owner>/<repo>/compare/<default>...<wip>). Only through the payload's own
+// Changeling link, a GitHub URL, a default branch, a wip that is on origin (else Changeling has nothing to show) and ahead of main. Otherwise "".
+export const changelingDiffLink = (r: any, links: any[] | undefined, wipBranch: unknown): string => {
+  const base = safeUrl((links ?? []).find((l: any) => l?.name === "Changeling")?.url), m = typeof r?.github === "string" ? r.github.match(/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)$/) : null;
+  const from = branchPath(r?.defaultBranch), to = branchPath(wipBranch);
+  // owner and repository are plain GitHub names: a `.`/`..` segment (which a browser collapses) or a `.git` tail gives no link
+  if (m && [m[1], m[2]].some((s) => !/^[\w.-]+$/.test(s) || /^\.+$/.test(s) || /\.git$/.test(s))) return "";
+  if (!base || !m || !from || !to || r.wip?.origin !== true || !(r.wip.aheadOfMain > 0)) return "";
+  const url = `${base.replace(/\/+$/, "")}/gh/${encodeURIComponent(m[1])}/${encodeURIComponent(m[2])}/compare/${from}...${to}`;
+  return safeUrl(url) ? extLink(url, `${r.name} wip diff in Changeling`) : "";
+};
+
 // ---- route constructors: the only place an internal href is built. The parser below recognises exactly these shapes.
 const seg = (s: string) => encodeURIComponent(s);
 const pg = (n: number) => (n > 1 ? `/${n}` : "");
@@ -382,10 +400,12 @@ function renderRepo(m: Model, slug: string, t: any, staleNotice: string): string
     remotes.length ? `Other origin branches by Bobby: ${namesTrunc(remotes)}.` : "",
     worktrees.length ? `Worktrees: ${namesTrunc(worktrees.map((x: any) => x.branch ?? String(x.path).split("/").pop()))}.` : "",
   ].filter(Boolean).join(" ");
+  const changeling = changelingDiffLink(r, m.links, t.wipBranch);
   const things: string[] = [
     tile("Do next", esc(action)),
     ...(safeUrl(r.github) ? [tile("GitHub", extLink(r.github, `${r.name} on GitHub`))] : []),
     ...(factoRepoLink(r, m.links) ? [tile("facto", factoRepoLink(r, m.links))] : []),
+    ...(changeling ? [tile("Changeling", changeling)] : []),
     tile("Facts", `Status: ${statusSpan(r.status)}. Needs attention: ${facts.map(esc).join("; ")}. Cake cut: ${r.cake === true ? "yes" : r.cake === false ? "no" : "unknown"}. Last commit: ${when(r.lastCommit)}.${extra ? ` ${extra}` : ""}`),
   ];
   return screen({ title: r.name, h1: r.name, lede: "A repository that needs attention.", staleNotice, things, nav: navHtml({ back: [hrefHome(), "Home"] }) });
