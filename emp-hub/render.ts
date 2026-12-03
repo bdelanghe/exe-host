@@ -8,6 +8,13 @@
 //   /cycle[/N]     every cycle goal, by priority, six per page, each a door to its goal screen.
 //   /goal/<slug>   only for a cycle goal or a blocked goal. Do next (its Next text), then its document/PR door, then its meeting's notes door.
 //   /repo/<slug>   only for a repository that needs attention. Do next (derived from its facts), GitHub door, facto door.
+//   /pulse[/N]     (goal:emp-hub-github-pulse, the owner 12-01: "not just main changes but new branches or any other info") the organisation's GitHub
+//                  activity, six sentences a screen, newest first; each sentence is its own link to the event's GitHub page. Only when the payload's
+//                  pulse is ok and lists something: Home then carries one "Pulse" door in its info line (never a seventh thing). An unavailable pulse is
+//                  one line on Home, no screen.
+//   /pulse/repos[/N], /pulse/people[/N], /pulse/kinds[/N]   the doors into the drill-ins (six a screen, most events first), from /pulse's nav.
+//   /pulse/repo/<slug>[/N], /pulse/person/<slug>[/N], /pulse/kind/<slug>[/N]   one repository's, person's or kind's sentences, six a screen. Every
+//                  count on these screens is the payload's own tally of exactly the activities sent, so a door's count is what its screen holds.
 //   anything else  404.
 // A quiet repository and a non-cycle, non-blocked goal have no screen: their facts live in facto and on GitHub, which Home links to. This is a
 // deliberate relaxation of "nothing lost" for this cut (see the PR body); it does not apply to a cycle or blocked goal, or to a needing-attention
@@ -81,6 +88,11 @@ const hrefCycle = (page = 1) => `/cycle${pg(page)}`;
 const hrefGoal = (slug: string) => `/goal/${seg(slug)}`;
 const hrefRepo = (slug: string) => `/repo/${seg(slug)}`;
 const hrefMore = (page = 1) => `/more${pg(page)}`;
+type Dim = "repo" | "person" | "kind";
+const DIM_INDEX: Record<Dim, string> = { repo: "repos", person: "people", kind: "kinds" };
+const hrefPulse = (page = 1) => `/pulse${pg(page)}`;
+const hrefPulseIndex = (dim: Dim, page = 1) => `/pulse/${DIM_INDEX[dim]}${pg(page)}`;
+const hrefPulseBy = (dim: Dim, slug: string, page = 1) => `/pulse/${dim}/${seg(slug)}${pg(page)}`;
 
 // ---- status words, used only for the one repository screen and its "Do next" derivation
 const LABEL: Record<string, string> = { blocked: "Blocked", unreadable: "Unreadable", dirty: "Dirty", "needs-rebase": "Needs rebase", "off-wip": "Off wip", "extra-branches": "Extra branches", unpushed: "Unpushed", ahead: "Work on the wip", "no-wip": "No wip", clean: "Clean" };
@@ -158,7 +170,29 @@ function buildModel(t: any) {
     return neededSeen.has(key) ? false : (neededSeen.add(key), true);
   });
 
-  return { repos, items, links, meetingNotesUrlForGoal, goalSlugs, repoSlugs, repoSlugIndex, repoIndexByRef, slugOfRepo, cycle, hubOwner, needed };
+  return { repos, items, links, meetingNotesUrlForGoal, goalSlugs, repoSlugs, repoSlugIndex, repoIndexByRef, slugOfRepo, cycle, hubOwner, needed, pulse: pulseModel(t.pulse) };
+}
+
+// ---- the pulse (read defensively: an older payload has none). null unless it is ok and lists something; `unavailableNote` is the one Home line otherwise.
+const KIND_LABEL: Record<string, string> = { push: "Pushes", branch: "New and deleted branches", tag: "Tags", "pull-request": "Pull requests", review: "Reviews", comment: "Comments", issue: "Issues", release: "Releases", repository: "New repositories", other: "Other activity" };
+const DIM_FIELD: Record<Dim, string> = { repo: "repository", person: "actor", kind: "kind" };
+const DIM_TALLY: Record<Dim, string> = { repo: "byRepository", person: "byPerson", kind: "byKind" };
+// what a door or heading says for a tally key: a repository by its short name (the feed is one organisation's), a kind by its words, a person by login
+const dimLabel = (dim: Dim, key: string): string => (dim === "repo" ? key.split("/").pop() || key : dim === "kind" ? KIND_LABEL[key] ?? key : key);
+function pulseModel(pu: any) {
+  if (!pu || typeof pu !== "object") return null;
+  if (pu.status !== "ok") return pu.status === "unavailable" ? { unavailableNote: typeof pu.note === "string" ? pu.note : "" } : null;
+  const acts: any[] = Array.isArray(pu.activities) ? pu.activities : [];
+  if (!acts.length) return null;
+  const dims = {} as Record<Dim, { tally: { key: string; count: number }[]; slugOf: Map<string, string>; keyOf: Map<string, string> }>;
+  for (const dim of ["repo", "person", "kind"] as Dim[]) {
+    const tally = (Array.isArray(pu[DIM_TALLY[dim]]) ? pu[DIM_TALLY[dim]] : []).filter((x: any) => typeof x?.key === "string" && Number.isInteger(x?.count));
+    const used = new Set<string>(), slugOf = new Map<string, string>(), keyOf = new Map<string, string>();
+    // a kind's slug is the kind itself (push, pull-request); a repository's its short name; a person's the login
+    for (const x of tally) { const s = slugify(dim === "kind" ? x.key : dimLabel(dim, x.key), "", used); slugOf.set(x.key, s); keyOf.set(s, x.key); }
+    dims[dim] = { tally, slugOf, keyOf };
+  }
+  return { acts, dims, since: pu.since ?? null, polledAt: pu.polledAt ?? null, truncated: pu.truncated === true, note: typeof pu.note === "string" ? pu.note : "" };
 }
 type Model = ReturnType<typeof buildModel>;
 
@@ -201,19 +235,22 @@ const tail = `</body></html>\n`;
 const notice = (msg: string) => `<p class="notice" role="status">${msg}</p>`;
 
 // Every screen's nav carries Home (the one exception is Home itself, which passes no nav at all: a landmark with nothing in it is worse than none).
-type NavOpt = { back?: [string, string]; next?: [string, string]; prev?: [string, string] };
+// `extra`: further doors after Next (the pulse's By repository / By person / By kind), absent everywhere else.
+type NavOpt = { back?: [string, string]; next?: [string, string]; prev?: [string, string]; extra?: [string, string][] };
 function navHtml(n: NavOpt): string {
   const items: string[] = [];
   if (n.prev) items.push(`<a href="${esc(n.prev[0])}">${esc(n.prev[1])}</a>`);
   if (n.back && n.back[0] !== hrefHome()) items.push(`<a href="${esc(n.back[0])}">${esc(n.back[1])}</a>`);
   items.push(`<a href="${hrefHome()}">Home</a>`);
   if (n.next) items.push(`<a href="${esc(n.next[0])}">${esc(n.next[1])}</a>`);
+  for (const [h, l] of n.extra ?? []) items.push(`<a href="${esc(h)}">${esc(l)}</a>`);
   return `<nav aria-label="Doors">${items.join("")}</nav>`;
 }
-function pagedNav(opts: { back: [string, string]; hrefAt: (n: number) => string; pageNo: number; pages: number; total: number; unit: string; unitPlural?: string }): string {
+function pagedNav(opts: { back: [string, string]; hrefAt: (n: number) => string; pageNo: number; pages: number; total: number; unit: string; unitPlural?: string; extra?: [string, string][] }): string {
   const plu = opts.unitPlural ?? `${opts.unit}s`;
   const prevEnd = (opts.pageNo - 1) * PAGE, prevStart = prevEnd - PAGE + 1;
   return navHtml({
+    extra: opts.extra,
     back: opts.back,
     prev: opts.pageNo > 1 ? [opts.hrefAt(opts.pageNo - 1), `Previous: ${plu} ${prevStart} to ${prevEnd} of ${opts.total}`] : undefined,
     next: opts.pageNo < opts.pages ? [opts.hrefAt(opts.pageNo + 1), `Next: ${plu} ${opts.pageNo * PAGE + 1} to ${Math.min((opts.pageNo + 1) * PAGE, opts.total)} of ${opts.total}`] : undefined,
@@ -242,14 +279,18 @@ function unrenderablePage(at: string | null): string {
   return `${head("Empathic hub")}<div class="screen"><h1>Empathic hub</h1>${notice(`Last seen ${when(at)}: the stored copy could not be rendered, so there is nothing newer to show.`)}</div>${tail}`;
 }
 
-// ---- route parsing: the only five shapes `dispatch` will see. Page numbers are canonical: page 1 has no suffix; "/1", "/0", a leading zero, or
+// ---- route parsing: the only eight shapes `dispatch` will see. Page numbers are canonical: page 1 has no suffix; "/1", "/0", a leading zero, or
 // non-digits is not a route (404), and so is anything decodeURIComponent cannot parse.
 type Route =
   | { k: "home" }
   | { k: "cycle"; page: number }
   | { k: "goal"; slug: string }
   | { k: "repo"; slug: string }
-  | { k: "more"; page: number };
+  | { k: "more"; page: number }
+  | { k: "pulse"; page: number }
+  | { k: "pulseIndex"; dim: Dim; page: number }
+  | { k: "pulseBy"; dim: Dim; slug: string; page: number };
+const INDEX_DIM: Record<string, Dim> = { repos: "repo", people: "person", kinds: "kind" };
 
 function validPage(s: string | undefined): number | null {
   if (s === undefined) return 1;
@@ -267,6 +308,9 @@ export function parseRoute(pathname: string): Route | null {
   if ((m = /^\/goal\/([^/]+)$/.exec(pathname))) { const s = dec(m[1]); return s === null ? null : { k: "goal", slug: s }; }
   if ((m = /^\/repo\/([^/]+)$/.exec(pathname))) { const s = dec(m[1]); return s === null ? null : { k: "repo", slug: s }; }
   if ((m = /^\/more(?:\/([^/]+))?$/.exec(pathname))) { const p = validPage(m[1]); return p ? { k: "more", page: p } : null; }
+  if ((m = /^\/pulse\/(repos|people|kinds)(?:\/([^/]+))?$/.exec(pathname))) { const p = validPage(m[2]); return p ? { k: "pulseIndex", dim: INDEX_DIM[m[1]], page: p } : null; }
+  if ((m = /^\/pulse\/(repo|person|kind)\/([^/]+)(?:\/([^/]+))?$/.exec(pathname))) { const s = dec(m[2]), p = validPage(m[3]); return s === null || !p ? null : { k: "pulseBy", dim: m[1] as Dim, slug: s, page: p }; }
+  if ((m = /^\/pulse(?:\/([^/]+))?$/.exec(pathname))) { const p = validPage(m[1]); return p ? { k: "pulse", page: p } : null; }
   return null;
 }
 
@@ -303,7 +347,12 @@ function renderHome(m: Model, t: any, staleNotice: string): string {
   const github = m.links.find((l: any) => /github/i.test(l.name) && safeUrl(l.url));
   const facto = m.links.find((l: any) => /facto/i.test(l.name) && safeUrl(l.url));
   const everythingElse = github || facto ? `Everything else is in facto and on GitHub: ${[facto ? extLink(facto.url, "facto") : "", github ? extLink(github.url, "GitHub") : ""].filter(Boolean).join(" ")}.` : "";
-  const infoParagraph = `<p>This cycle: ${plural(cycleCount, "goal")}, ${started} started. ${cycleCount ? `<a href="${hrefCycle()}">This cycle</a>.` : ""} ${everythingElse}</p>`;
+  // the Pulse door lives in this line, so Home never gains a seventh thing; an unavailable pulse is a line with no door (no screen to enter)
+  const pu = m.pulse;
+  const pulseLine = !pu ? "" : "acts" in pu
+    ? `<a href="${hrefPulse()}">Pulse</a>: ${pu.truncated ? `the newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")} since ${when(pu.since)}.`
+    : `Pulse: not available.${pu.unavailableNote ? ` ${esc(pu.unavailableNote)}` : ""}`;
+  const infoParagraph = `<p>This cycle: ${plural(cycleCount, "goal")}, ${started} started. ${cycleCount ? `<a href="${hrefCycle()}">This cycle</a>.` : ""} ${everythingElse}${pulseLine ? ` ${pulseLine}` : ""}</p>`;
 
   const things = infoAsThing ? [...actionDoors, infoParagraph] : actionDoors;
   const intro = needed.length === 0 ? `<p>Nothing needs you right now.</p>${infoAsThing ? "" : infoParagraph}` : infoAsThing ? "" : infoParagraph;
@@ -428,6 +477,68 @@ function renderMore(m: Model, pageNo: number, staleNotice: string): string {
   });
 }
 
+// ---- /pulse screens. Each activity is one thing: its time and sentence, the whole of it a link to the event on GitHub (http(s) only, via safeUrl and
+// esc as extLink does; the time stays a <time>). Two identical sentences on one screen (a burst of pushes in one minute) get "(2)", so every link's
+// text is distinct.
+type PulseM = Extract<NonNullable<Model["pulse"]>, { acts: any[] }>;
+const pulseOf = (m: Model): PulseM => { if (!m.pulse || !("acts" in m.pulse)) throw new RouteNotFound(); return m.pulse; };
+function activityThings(list: any[]): string[] {
+  const seen = new Map<string, number>();
+  return list.map((a) => {
+    const key = `${a.time} ${a.summary}`, n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    const text = `${when(a.time)}: ${esc(a.summary)}${n > 1 ? ` (${n})` : ""}`, u = safeUrl(a.link);
+    return u ? `<a href="${esc(u)}">${text}</a>` : text;
+  });
+}
+const pulseDoors = (): [string, string][] => [[hrefPulseIndex("repo"), "By repository"], [hrefPulseIndex("person"), "By person"], [hrefPulseIndex("kind"), "By kind"]];
+const pulseRead = (pu: PulseM) => `Read from GitHub ${pu.polledAt ? when(pu.polledAt) : "never"}; GitHub's feed can be hours behind.${pu.note ? ` ${esc(pu.note)}` : ""}`;
+function renderPulse(m: Model, pageNo: number, staleNotice: string): string {
+  const pu = pulseOf(m), p = page(pu.acts, pageNo);
+  if (!p) throw new RouteNotFound();
+  return screen({
+    title: `Pulse (${pageNo} of ${p.pages})`,
+    h1: pageNo === 1 ? "Pulse" : `Pulse, page ${pageNo}`,
+    lede: `${pu.truncated ? `The newest ${plural(pu.acts.length, "GitHub event")}` : plural(pu.acts.length, "GitHub event")} across the organisation since ${when(pu.since)}, newest first. ${pulseRead(pu)}`,
+    staleNotice,
+    things: activityThings(p.slice),
+    nav: pagedNav({ back: [hrefHome(), "Home"], hrefAt: hrefPulse, pageNo, pages: p.pages, total: pu.acts.length, unit: "event", extra: pulseDoors() }),
+  });
+}
+const DIM_WORDS: Record<Dim, { title: string; unit: string; units: string; lede: string }> = {
+  repo: { title: "Pulse by repository", unit: "repository", units: "repositories", lede: "Each repository with GitHub events in the pulse, most first." },
+  person: { title: "Pulse by person", unit: "person", units: "people", lede: "Each person with GitHub events in the pulse, most first." },
+  kind: { title: "Pulse by kind", unit: "kind", units: "kinds", lede: "Each kind of GitHub event in the pulse, most first." },
+};
+function renderPulseIndex(m: Model, dim: Dim, pageNo: number, staleNotice: string): string {
+  const pu = pulseOf(m), d = pu.dims[dim], w = DIM_WORDS[dim], p = page(d.tally, pageNo);
+  if (!p) throw new RouteNotFound();
+  return screen({
+    title: `${w.title} (${pageNo} of ${p.pages})`,
+    h1: pageNo === 1 ? w.title : `${w.title}, page ${pageNo}`,
+    lede: w.lede,
+    staleNotice,
+    things: p.slice.map((x) => door(hrefPulseBy(dim, d.slugOf.get(x.key)!), dimLabel(dim, x.key), plural(x.count, "event"))),
+    nav: pagedNav({ back: [hrefPulse(), "Pulse"], hrefAt: (n) => hrefPulseIndex(dim, n), pageNo, pages: p.pages, total: d.tally.length, unit: w.unit, unitPlural: w.units }),
+  });
+}
+function renderPulseBy(m: Model, dim: Dim, slug: string, pageNo: number, staleNotice: string): string {
+  const pu = pulseOf(m), d = pu.dims[dim], key = d.keyOf.get(slug);
+  if (key === undefined) throw new RouteNotFound();
+  const list = pu.acts.filter((a: any) => a?.[DIM_FIELD[dim]] === key), p = page(list, pageNo);
+  if (!p || !list.length) throw new RouteNotFound();
+  const label = dimLabel(dim, key), at = d.tally.findIndex((x) => x.key === key);
+  const what = dim === "repo" ? `${plural(list.length, "GitHub event")} in ${esc(label)}` : dim === "person" ? `${plural(list.length, "GitHub event")} by ${esc(label)}` : `${esc(label)}: ${plural(list.length, "GitHub event")}`;
+  return screen({
+    title: `Pulse: ${label} (${pageNo} of ${p.pages})`,
+    h1: pageNo === 1 ? `Pulse: ${label}` : `Pulse: ${label}, page ${pageNo}`,
+    lede: `${what} since ${when(pu.since)}, newest first. ${pulseRead(pu)}`,
+    staleNotice,
+    things: activityThings(p.slice),
+    nav: pagedNav({ back: [hrefPulseIndex(dim, Math.floor(Math.max(0, at) / PAGE) + 1), DIM_WORDS[dim].title.replace("Pulse by", "By")], hrefAt: (n) => hrefPulseBy(dim, slug, n), pageNo, pages: p.pages, total: list.length, unit: "event" }),
+  });
+}
+
 // ---- dispatch (takes a pre-built model: crawlAll builds it once and reuses it for every screen)
 function dispatch(route: Route, m: Model, t: any, pageMs: number, staleNotice: string): string {
   switch (route.k) {
@@ -436,6 +547,9 @@ function dispatch(route: Route, m: Model, t: any, pageMs: number, staleNotice: s
     case "goal": return renderGoal(m, route.slug, pageMs, staleNotice);
     case "repo": return renderRepo(m, route.slug, t, staleNotice);
     case "more": return renderMore(m, route.page, staleNotice);
+    case "pulse": return renderPulse(m, route.page, staleNotice);
+    case "pulseIndex": return renderPulseIndex(m, route.dim, route.page, staleNotice);
+    case "pulseBy": return renderPulseBy(m, route.dim, route.slug, route.page, staleNotice);
   }
 }
 
