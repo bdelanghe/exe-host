@@ -487,7 +487,8 @@ function activityThings(list: any[]): string[] {
   return list.map((a) => {
     const key = `${a.time} ${a.summary}`, n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
-    const text = `${when(a.time)}: ${esc(a.summary)}${n > 1 ? ` (${n})` : ""}`, u = safeUrl(a.link);
+    // the sentence first, the time after it: a screen reader's list of links then starts each item with who did what, not with a date
+    const text = `${esc(a.summary)} ${when(a.time)}${n > 1 ? ` (${n})` : ""}`, u = safeUrl(a.link);
     return u ? `<a href="${esc(u)}">${text}</a>` : text;
   });
 }

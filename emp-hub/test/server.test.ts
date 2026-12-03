@@ -513,9 +513,9 @@ test("/pulse: six sentences newest first, each its time and sentence as one link
   const h = renderRoute(golden, "/pulse", at(60), 900).html;
   const t = thingsOf(h);
   expect(t.length).toBe(6);
-  for (const x of t) expect(x).toMatch(/^<a href="https:\/\/github\.com\/[^"]+"><time datetime="[^"]+">[^<]+<\/time>: [^<]+<\/a>$/);
+  for (const x of t) expect(x).toMatch(/^<a href="https:\/\/github\.com\/[^"]+">[^<]+ <time datetime="[^"]+">[^<]+<\/time><\/a>$/);
   expect(t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))).toEqual([...t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))].sort((a, b) => b - a));
-  expect(textOf(t[0])).toBe("30 Nov 2026, 19:40 UTC: ben-example: a watch event in beta.");
+  expect(textOf(t[0])).toBe("ben-example: a watch event in beta. 30 Nov 2026, 19:40 UTC");
   expect(h).toContain(`<a href="/pulse/2">Next: events 7 to 11 of 11</a>`);
   for (const d of [`<a href="/pulse/repos">By repository</a>`, `<a href="/pulse/people">By person</a>`, `<a href="/pulse/kinds">By kind</a>`]) expect(h).toContain(d);
   expect(thingsOf(renderRoute(golden, "/pulse/2", at(60), 900).html).length).toBe(5);
