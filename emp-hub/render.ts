@@ -27,7 +27,9 @@
 //
 // renderRouteStrict(tree, path, nowMs, staleAfter) is the throwing core: `crawlAll` (the PUT render check) relies on it throwing for a broken payload
 // and on RouteNotFound for a route that resolves to nothing. renderRoute never throws: it wraps renderRouteStrict and serves a "could not be rendered"
-// notice instead. `crawlAll` builds the model once and reuses it for every screen in the crawl (there are only ever a few dozen), instead of once per
+// notice instead. `crawlAll` builds the model once and reuses it for every screen in the crawl (a full pulse of 300 activities adds at most 812: /pulse's
+// 50 pages, the indexes' 50 + 50 + 2, at most 300 repository and 300 person drill-in pages, at most 60 kind pages; besides the hub's other screens,
+// one per goal and repository with a screen at most), instead of once per
 // screen: see the measurement in the PR body for why a full crawl, not a sampled one, is cheap enough to be the PUT-time check here.
 const PAGE = 6;
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -177,20 +179,32 @@ function buildModel(t: any) {
 const KIND_LABEL: Record<string, string> = { push: "Pushes", branch: "New and deleted branches", tag: "Tags", "pull-request": "Pull requests", review: "Reviews", comment: "Comments", issue: "Issues", release: "Releases", repository: "New repositories", other: "Other activity" };
 const DIM_FIELD: Record<Dim, string> = { repo: "repository", person: "actor", kind: "kind" };
 const DIM_TALLY: Record<Dim, string> = { repo: "byRepository", person: "byPerson", kind: "byKind" };
-// what a door or heading says for a tally key: a repository by its short name (the feed is one organisation's), a kind by its words, a person by login
-const dimLabel = (dim: Dim, key: string): string => (dim === "repo" ? key.split("/").pop() || key : dim === "kind" ? KIND_LABEL[key] ?? key : key);
+// what a door or heading says for a tally key: a repository by its short name (the feed is one organisation's), or owner/name when two owners share
+// that short name (only then); a kind by its words; a person by login. `clash` is the short names held by more than one repository.
+const dimLabel = (dim: Dim, key: string, clash: Set<string> = new Set()): string => {
+  if (dim === "kind") return Object.hasOwn(KIND_LABEL, key) ? KIND_LABEL[key] : key;
+  if (dim !== "repo") return key;
+  const short = key.split("/").pop() || key;
+  return clash.has(short) ? key : short;
+};
 function pulseModel(pu: any) {
   if (!pu || typeof pu !== "object") return null;
   if (pu.status !== "ok") return pu.status === "unavailable" ? { unavailableNote: typeof pu.note === "string" ? pu.note : "" } : null;
   const acts: any[] = Array.isArray(pu.activities) ? pu.activities : [];
   if (!acts.length) return null;
-  const dims = {} as Record<Dim, { tally: { key: string; count: number }[]; slugOf: Map<string, string>; keyOf: Map<string, string> }>;
+  const dims = {} as Record<Dim, { tally: { key: string; count: number }[]; slugOf: Map<string, string>; keyOf: Map<string, string>; labelOf: Map<string, string> }>;
   for (const dim of ["repo", "person", "kind"] as Dim[]) {
-    const tally = (Array.isArray(pu[DIM_TALLY[dim]]) ? pu[DIM_TALLY[dim]] : []).filter((x: any) => typeof x?.key === "string" && Number.isInteger(x?.count));
-    const used = new Set<string>(), slugOf = new Map<string, string>(), keyOf = new Map<string, string>();
-    // a kind's slug is the kind itself (push, pull-request); a repository's its short name; a person's the login
-    for (const x of tally) { const s = slugify(dim === "kind" ? x.key : dimLabel(dim, x.key), "", used); slugOf.set(x.key, s); keyOf.set(s, x.key); }
-    dims[dim] = { tally, slugOf, keyOf };
+    const tally: { key: string; count: number }[] = (Array.isArray(pu[DIM_TALLY[dim]]) ? pu[DIM_TALLY[dim]] : []).filter((x: any) => typeof x?.key === "string" && Number.isInteger(x?.count));
+    const shorts = new Map<string, number>();
+    if (dim === "repo") for (const x of tally) { const s = x.key.split("/").pop() || x.key; shorts.set(s, (shorts.get(s) ?? 0) + 1); }
+    const clash = new Set([...shorts].filter(([, n]) => n > 1).map(([s]) => s));
+    const used = new Set<string>(), slugOf = new Map<string, string>(), keyOf = new Map<string, string>(), labelOf = new Map<string, string>();
+    // a kind's slug is the kind itself (push, pull-request); a repository's its label (short name, or owner/name on a clash); a person's the login
+    for (const x of tally) {
+      const label = dimLabel(dim, x.key, clash), s = slugify(dim === "kind" ? x.key : label, "", used);
+      slugOf.set(x.key, s); keyOf.set(s, x.key); labelOf.set(x.key, label);
+    }
+    dims[dim] = { tally, slugOf, keyOf, labelOf };
   }
   return { acts, dims, since: pu.since ?? null, polledAt: pu.polledAt ?? null, truncated: pu.truncated === true, note: typeof pu.note === "string" ? pu.note : "" };
 }
@@ -477,18 +491,22 @@ function renderMore(m: Model, pageNo: number, staleNotice: string): string {
   });
 }
 
-// ---- /pulse screens. Each activity is one thing: its time and sentence, the whole of it a link to the event on GitHub (http(s) only, via safeUrl and
-// esc as extLink does; the time stays a <time>). Two identical sentences on one screen (a burst of pushes in one minute) get "(2)", so every link's
-// text is distinct.
+// ---- /pulse screens. Each activity is one thing: its sentence, then its time, the whole of it a link to the event on GitHub (http(s) only, via
+// safeUrl and esc as extLink does; the time stays a <time>), else to its repository on GitHub. Two identical rendered lines on one screen (a burst of
+// pushes in one minute) get "(2)", so every link's text is distinct.
 type PulseM = Extract<NonNullable<Model["pulse"]>, { acts: any[] }>;
 const pulseOf = (m: Model): PulseM => { if (!m.pulse || !("acts" in m.pulse)) throw new RouteNotFound(); return m.pulse; };
 function activityThings(list: any[]): string[] {
   const seen = new Map<string, number>();
   return list.map((a) => {
-    const key = `${a.time} ${a.summary}`, n = (seen.get(key) ?? 0) + 1;
+    // the sentence first, the time after it: a screen reader's list of links then starts each item with who did what, not with a date. The repeat
+    // guard keys on the text this renders to, without its markup (when() shows minutes and keeps the seconds only in the datetime attribute, so two
+    // times seconds apart read the same), never on the raw time.
+    const base = `${esc(a.summary)} ${when(a.time)}`, key = base.replace(/<[^>]+>/g, ""), n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
-    // the sentence first, the time after it: a screen reader's list of links then starts each item with who did what, not with a date
-    const text = `${esc(a.summary)} ${when(a.time)}${n > 1 ? ` (${n})` : ""}`, u = safeUrl(a.link);
+    const text = `${base}${n > 1 ? ` (${n})` : ""}`;
+    // an activity's own link when safe, else its repository on GitHub when that is safe, else plain text
+    const u = safeUrl(a.link) ?? (typeof a.repository === "string" ? safeUrl(`https://github.com/${a.repository}`) : null);
     return u ? `<a href="${esc(u)}">${text}</a>` : text;
   });
 }
@@ -519,7 +537,7 @@ function renderPulseIndex(m: Model, dim: Dim, pageNo: number, staleNotice: strin
     h1: pageNo === 1 ? w.title : `${w.title}, page ${pageNo}`,
     lede: w.lede,
     staleNotice,
-    things: p.slice.map((x) => door(hrefPulseBy(dim, d.slugOf.get(x.key)!), dimLabel(dim, x.key), plural(x.count, "event"))),
+    things: p.slice.map((x) => door(hrefPulseBy(dim, d.slugOf.get(x.key)!), d.labelOf.get(x.key)!, plural(x.count, "event"))),
     nav: pagedNav({ back: [hrefPulse(), "Pulse"], hrefAt: (n) => hrefPulseIndex(dim, n), pageNo, pages: p.pages, total: d.tally.length, unit: w.unit, unitPlural: w.units }),
   });
 }
@@ -528,7 +546,7 @@ function renderPulseBy(m: Model, dim: Dim, slug: string, pageNo: number, staleNo
   if (key === undefined) throw new RouteNotFound();
   const list = pu.acts.filter((a: any) => a?.[DIM_FIELD[dim]] === key), p = page(list, pageNo);
   if (!p || !list.length) throw new RouteNotFound();
-  const label = dimLabel(dim, key), at = d.tally.findIndex((x) => x.key === key);
+  const label = d.labelOf.get(key)!, at = d.tally.findIndex((x) => x.key === key);
   const what = dim === "repo" ? `${plural(list.length, "GitHub event")} in ${esc(label)}` : dim === "person" ? `${plural(list.length, "GitHub event")} by ${esc(label)}` : `${esc(label)}: ${plural(list.length, "GitHub event")}`;
   return screen({
     title: `Pulse: ${label} (${pageNo} of ${p.pages})`,
@@ -536,7 +554,7 @@ function renderPulseBy(m: Model, dim: Dim, slug: string, pageNo: number, staleNo
     lede: `${what} since ${when(pu.since)}, newest first. ${pulseRead(pu)}`,
     staleNotice,
     things: activityThings(p.slice),
-    nav: pagedNav({ back: [hrefPulseIndex(dim, Math.floor(Math.max(0, at) / PAGE) + 1), DIM_WORDS[dim].title.replace("Pulse by", "By")], hrefAt: (n) => hrefPulseBy(dim, slug, n), pageNo, pages: p.pages, total: list.length, unit: "event" }),
+    nav: pagedNav({ back: [hrefPulseIndex(dim, Math.floor(Math.max(0, at) / PAGE) + 1), DIM_WORDS[dim].title.replace("Pulse by", "By")], hrefAt: (n) => hrefPulseBy(dim, slug, n), pageNo, pages: p.pages, total: list.length, unit: "event", extra: [[hrefPulse(), "Pulse"]] }),
   });
 }
 
@@ -584,8 +602,8 @@ export function renderRoute(tree: any | null, pathname: string, nowMs: number, s
   }
 }
 
-// Crawls every reachable screen from "/" for the PUT render check: the model is built once (there are only ever a few dozen screens in this cut, so a
-// full crawl is cheap — see the PR body for the measurement), and every door must resolve to 200 or the write is refused.
+// Crawls every reachable screen from "/" for the PUT render check: the model is built once (the pulse alone can add up to 812 screens, see the header;
+// the tests time a full crawl at the schema's bounds, with and without a full pulse), and every door must resolve to 200 or the write is refused.
 export function crawlAll(tree: any, nowMs: number, staleAfterS: number): string[] {
   const at = typeof tree?.observedAt === "string" ? tree.observedAt : null;
   if (!tree || !at) return ["/"];

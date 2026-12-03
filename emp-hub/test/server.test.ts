@@ -382,7 +382,7 @@ test("a repository screen carries the Changeling tile after facto when the wip i
   expect(() => crawlAll(old, at(60), 900)).not.toThrow();
 });
 
-// ---- performance: the PUT check builds the model once and crawls every screen; this cut has only a few dozen screens even at schema bounds, so a
+// ---- performance: the PUT check builds the model once and crawls every screen (a full pulse alone adds up to 812, tested at the end), so a
 // full crawl (not a sampled one) is the check. Measured on the real payload (18 routes) and at the schema's upper bounds (500 repos x 2000 branches,
 // 500 goals): both complete well inside a generous, non-flaky bound.
 test("the PUT render check (crawlAll) completes quickly, including at a schema-legal large size", () => {
@@ -509,13 +509,13 @@ test("the golden's pulse: Home has one Pulse door in its info line; the crawl re
   ]);
 });
 
-test("/pulse: six sentences newest first, each its time and sentence as one link to GitHub; then a second page; nav has the paging doors and By repository, person, kind", () => {
+test("/pulse: six sentences newest first, each its sentence then its time as one link to GitHub; then a second page; nav has the paging doors and By repository, person, kind", () => {
   const h = renderRoute(golden, "/pulse", at(60), 900).html;
   const t = thingsOf(h);
   expect(t.length).toBe(6);
   for (const x of t) expect(x).toMatch(/^<a href="https:\/\/github\.com\/[^"]+">[^<]+ <time datetime="[^"]+">[^<]+<\/time><\/a>$/);
   expect(t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))).toEqual([...t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))].sort((a, b) => b - a));
-  expect(textOf(t[0])).toBe("ben-example: a watch event in beta. 30 Nov 2026, 19:40 UTC");
+  expect(textOf(t[0])).toBe("ben-example starred beta. 30 Nov 2026, 19:40 UTC");
   expect(h).toContain(`<a href="/pulse/2">Next: events 7 to 11 of 11</a>`);
   for (const d of [`<a href="/pulse/repos">By repository</a>`, `<a href="/pulse/people">By person</a>`, `<a href="/pulse/kinds">By kind</a>`]) expect(h).toContain(d);
   expect(thingsOf(renderRoute(golden, "/pulse/2", at(60), 900).html).length).toBe(5);
@@ -625,4 +625,33 @@ test("the PUT render check with a pulse at its bound (300 activities, 300 reposi
   // /pulse 50 pages; repos and people indexes 50 each, kinds 1; 300 + 300 one-page drill-ins; three kinds of 100 events, 17 pages each
   expect(visited.filter((p) => p.startsWith("/pulse")).length).toBe(50 + 50 + 50 + 1 + 300 + 300 + 3 * 17);
   expect(ms, `crawlAll with a full pulse took ${ms.toFixed(0)}ms`).toBeLessThan(5000);
+});
+
+// ---- review fixes (2026-12-03)
+test("two same sentences in the same minute but different seconds still get (2): the guard keys on the rendered text", () => {
+  const a = act(0, { time: "2026-11-30T19:05:40Z" }), b = { ...a, id: "activity:github:1", time: "2026-11-30T19:05:10Z" };
+  const t = thingsOf(renderRoute(withPulse([a, b]), "/pulse", at(60), 900).html).map(textOf);
+  expect(t[0]).toBe("ana-example pushed to main in alpha (0). 30 Nov 2026, 19:05 UTC");
+  expect(t[1]).toBe(`${t[0]} (2)`);
+});
+
+test("two repositories with one short name under different owners show owner/name, and only then", () => {
+  const g = withPulse([act(0, { repository: "org-a/alpha" }), act(1, { repository: "org-b/alpha" }), act(2, { repository: "org-a/beta" })]);
+  const idx = renderRoute(g, "/pulse/repos", at(60), 900).html;
+  const labels = [...idx.matchAll(/<a class="door" href="[^"]+"><b>([^<]+)<\/b>/g)].map((x) => x[1]).sort();
+  expect(labels).toEqual(["beta", "org-a/alpha", "org-b/alpha"]);
+  crawl(g, at(60), 900);
+  expect(renderRoute(g, "/pulse/repo/org-b-alpha", at(60), 900).html).toContain("<h1>Pulse: org-b/alpha</h1>");
+});
+
+test("an activity whose link is not safe links to its repository on GitHub instead; with no safe repository URL it is plain text", () => {
+  const h = renderRoute(withPulse([act(0, { link: "javascript:alert(1)" })]), "/pulse", at(60), 900).html;
+  expect(thingsOf(h)[0]).toStartWith(`<a href="https://github.com/empathic/alpha">`);
+  // a repository that would not make a safe URL (not schema-legal: the renderer still never links it)
+  const h2 = renderRoute(withPulse([act(0, { link: "javascript:alert(1)", repository: `x/"onmouseover` })]), "/pulse", at(60), 900).html;
+  expect(thingsOf(h2)[0]).not.toContain("<a ");
+});
+
+test("a drill-in has a door straight back to Pulse", () => {
+  for (const p of ["/pulse/repo/alpha", "/pulse/person/ben-example", "/pulse/kind/push"]) expect(renderRoute(golden, p, at(60), 900).html, p).toContain(`<a href="/pulse">Pulse</a>`);
 });
