@@ -260,10 +260,34 @@ test("a __proto__ key smuggling staleAfter past the schema check is a 422 and le
 test("relabel copies a __proto__ key as an own key and never alters a prototype", () => {
   const src = JSON.parse('{"__proto__":{"ipso:x":1},"ipso:y":2}');
   const out = relabel(src, "ipsov");
-  expect(Object.getPrototypeOf(out)).toBeNull();
+  expect(Object.getPrototypeOf(out)).toBe(Object.prototype); // a plain object, like the base's tree
+  expect(Object.hasOwn(out, "__proto__")).toBe(true);
   expect(Object.keys(out).sort()).toEqual(["__proto__", "ipsov:y"]);
+  expect(out["ipsov:x"]).toBeUndefined();
   expect(({} as any)["ipsov:x"]).toBeUndefined();
 });
+
+// objects where the renderer expects text: the base printed "[object Object]" (a null-prototype copy made it throw, so these were 422s). Same status and text as the base.
+const objectInputs: [string, (t: any) => void][] = [
+  ["a row whose schema:text is an object", (t) => { t["@graph"][0]["schema:hasPart"][1][`${GL}:row`][0]["schema:text"] = { "@value": "x" }; }],
+  ["a row whose needs holds an object", (t) => { row0(t)[`${GL}:needs`] = [{ "@id": "facto:x" }]; }],
+  ["a section whose note is an object", (t) => { t["@graph"][0]["schema:hasPart"][0][`${GL}:note`] = { "@value": "n" }; }],
+];
+for (const [name, f] of objectInputs) {
+  test(`${name} is accepted (200), stored, and the page prints it as the base did ("[object Object]")`, async () => {
+    const body = mutate(f), s = fresh();
+    expect((await mk(s)(put(body))).status).toBe(200);
+    const r = await mk(s)(new Request("http://x/"));
+    expect(r.status).toBe(200);
+    const h = await r.text();
+    expect(h).toContain("[object Object]");
+    expect(h).not.toContain("could not be rendered");
+    expect(page(JSON.parse(body), at(60), 900)).toBe(h);
+    // a tree of this shape stored in the other spelling is served the same
+    const other = fresh(); writeFileSync(join(other, "tree.json"), spell(body, GL === "ipso" ? "ipsov" : "ipso"));
+    expect(await (await mk(other)(new Request("http://x/"))).text()).toBe(h);
+  });
+}
 
 // both spellings of one key: refused on PUT everywhere (one rule), and if one is stored anyway the vendored label wins in the check, the render and the staleness alike
 test("a push carrying both spellings of one key is a 422; a stored one is read with the vendored label winning, for staleness as well", async () => {

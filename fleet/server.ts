@@ -30,12 +30,13 @@ export const VENDOR_LABEL = vendoredLabel(VENDORED_SCHEMA);
 export function relabel(v: any, to: "ipso" | "ipsov", inContext = false): any {
   if (Array.isArray(v)) return v.map((x) => relabel(x, to, inContext));
   if (v === null || typeof v !== "object") return v;
-  const out: Record<string, any> = Object.create(null); // no prototype: no key, `__proto__` included, can alter one
+  const out: Record<string, any> = {}; // a plain object, as the base's renderer sees it (a null-prototype object makes it throw when it turns an object into text)
   const rename = (k: string) => (LABEL_RE.test(k) || (inContext && (k === "ipso" || k === "ipsov")) ? k.replace(/^ipsov?/, to) : k);
   for (const [k, x] of Object.entries(v)) {
     const nk = rename(k);
     if (nk !== k && Object.hasOwn(v, nk)) continue;
-    out[nk] = k === "@type" ? (Array.isArray(x) ? x.map((t) => (typeof t === "string" && LABEL_RE.test(t) ? t.replace(/^ipsov?/, to) : t)) : typeof x === "string" && LABEL_RE.test(x) ? x.replace(/^ipsov?/, to) : x) : relabel(x, to, k === "@context");
+    // defined, not assigned: assigning to `__proto__` would set the copy's prototype; this makes it an own key whatever it is called
+    Object.defineProperty(out, nk, { enumerable: true, writable: true, configurable: true, value: k === "@type" ? (Array.isArray(x) ? x.map((t) => (typeof t === "string" && LABEL_RE.test(t) ? t.replace(/^ipsov?/, to) : t)) : typeof x === "string" && LABEL_RE.test(x) ? x.replace(/^ipsov?/, to) : x) : relabel(x, to, k === "@context") });
   }
   return out;
 }
