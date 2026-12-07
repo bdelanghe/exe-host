@@ -30,7 +30,7 @@ export const VENDOR_LABEL = vendoredLabel(VENDORED_SCHEMA);
 export function relabel(v: any, to: "ipso" | "ipsov", inContext = false): any {
   if (Array.isArray(v)) return v.map((x) => relabel(x, to, inContext));
   if (v === null || typeof v !== "object") return v;
-  const out: Record<string, any> = {};
+  const out: Record<string, any> = Object.create(null); // no prototype: no key, `__proto__` included, can alter one
   const rename = (k: string) => (LABEL_RE.test(k) || (inContext && (k === "ipso" || k === "ipsov")) ? k.replace(/^ipsov?/, to) : k);
   for (const [k, x] of Object.entries(v)) {
     const nk = rename(k);
@@ -39,15 +39,29 @@ export function relabel(v: any, to: "ipso" | "ipsov", inContext = false): any {
   }
   return out;
 }
-const isFleetPage = (n: any) => Array.isArray(n["@type"]) && (n["@type"].includes("ipsov:FleetPage") || n["@type"].includes("ipso:FleetPage"));
+// What a PUT may not carry, so that one tree is checked, rendered and used for staleness, and the base's rejections still hold: a `__proto__` key anywhere, and
+// both spellings of one key in one object (ipso:x with ipsov:x, or the two prefix definitions in @context). Returns the first problem, or null.
+export function spellingProblem(v: any, path = "$", inContext = false): string | null {
+  if (v === null || typeof v !== "object") return null;
+  if (Array.isArray(v)) { for (const [i, x] of v.entries()) { const p = spellingProblem(x, `${path}[${i}]`, inContext); if (p) return p; } return null; }
+  for (const k of Object.keys(v)) {
+    if (k === "__proto__") return `${path}: a __proto__ key`;
+    const other = LABEL_RE.test(k) ? k.replace(/^ipsov?/, (m) => (m === "ipso" ? "ipsov" : "ipso")) : inContext && (k === "ipso" || k === "ipsov") ? (k === "ipso" ? "ipsov" : "ipso") : null;
+    if (other !== null && Object.hasOwn(v, other)) return `${path}: both ${k} and ${other}`;
+    const p = spellingProblem(v[k], `${path}.${k}`, k === "@context"); if (p) return p;
+  }
+  return null;
+}
+// the page node of a tree already in the vendored label
+const isFleetPage = (n: any) => Array.isArray(n["@type"]) && n["@type"].includes(`${VENDOR_LABEL}:FleetPage`);
 
 const treePath = (c: Config) => `${c.state}/tree.json`;
 const readTree = (c: Config): any | null => { try { return JSON.parse(readFileSync(treePath(c), "utf8")); } catch { return null; } };
 const observedOf = (t: any): string | null => { const p = t?.["@graph"]?.find(isFleetPage); return typeof p?.["schema:dateModified"] === "string" ? p["schema:dateModified"] : null; };
 const CSP = "default-src 'none'; style-src 'unsafe-inline'";
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP } });
-// a page field by its local name, in whichever spelling the tree uses (the new label first)
-const fieldOf = (t: any, k: string): string | null => { const p = t?.["@graph"]?.find(isFleetPage); const v = p?.[`ipsov:${k}`] ?? p?.[`ipso:${k}`]; return typeof v === "string" ? v : null; };
+// a page field by its local name; `t` is a tree already relabelled to the vendored label
+const fieldOf = (t: any, k: string): string | null => { const p = t?.["@graph"]?.find(isFleetPage); const v = p?.[`${VENDOR_LABEL}:${k}`]; return typeof v === "string" ? v : null; };
 // one log line for a refused write: the login seen, control characters stripped, 80 characters at most
 const seen = (v: string | null) => (v === null ? "(none)" : v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 80));
 
@@ -59,11 +73,12 @@ const FIRST = `<!doctype html>
 </head><body><main><h1>Fleet</h1>`;
 
 // the page for a stored tree (or none) at `nowMs`: exported so the tests render it without a server
-export function page(tree: any | null, nowMs: number, staleAfter: number): string {
+export function page(stored: any | null, nowMs: number, staleAfter: number): string {
+  const tree = stored ? relabel(stored, VENDOR_LABEL) : null; // relabelled once: the notice, the render and the staleness all read this one tree
   const at = tree ? observedOf(tree) : null;
   if (!tree || !at) return `${FIRST}${notice("No fleet data has been received yet. Last seen: never.")}</main></body></html>\n`;
   let body: string;
-  try { body = html(relabel(tree, VENDOR_LABEL)); } catch {
+  try { body = html(tree); } catch {
     return `${FIRST}${notice(`Last seen <time datetime="${esc(at)}">${esc(at)}</time>: the stored copy could not be rendered, so there is nothing newer to show.`)}</main></body></html>\n`;
   }
   // stale when past the tree's own staleAfter (ipsov: or ipso:); else observedAt + staleAfter seconds
@@ -92,7 +107,7 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
 export const handler = (c: Config) => async (req: Request): Promise<Response> => {
   const { pathname } = new URL(req.url);
   if (pathname === "/healthz" && req.method === "GET") {
-    const t = readTree(c), seen = t ? observedOf(t) : null;
+    const t = readTree(c), seen = t ? observedOf(relabel(t, VENDOR_LABEL)) : null;
     return seen ? text(`ok observed ${seen} age ${Math.max(0, Math.round((c.now() - Date.parse(seen)) / 1000))}s\n`) : text("ok no tree yet\n");
   }
   if (pathname === "/tree") {
@@ -104,6 +119,8 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     if (raw === null) return text(`payload over ${c.maxBytes} bytes\n`, 413);
     let pushed: unknown;
     try { pushed = JSON.parse(raw); } catch { return text("not JSON\n", 400); }
+    const refused = spellingProblem(pushed);
+    if (refused) return text(`schema: ${refused}\n`, 422);
     const tree = relabel(pushed, VENDOR_LABEL); // checked and rendered in the spelling the vendored code reads; the stored copy is `raw`, as pushed
     const problems = fleetTreeProblems(c.schema, tree);
     if (problems.length) return text(`schema: ${problems.slice(0, 10).join("; ")}\n`, 422);

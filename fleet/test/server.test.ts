@@ -211,13 +211,76 @@ test("a stored tree from before the rename is served, and a later push in the ne
   expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("changeling");
 });
 
-test("a tree that mixes the two spellings (page node in one, a row in the other) still renders", async () => {
+// the golden's rows all have state "unknown", which the page hides; a row set to "down" shows as "health down", so a row read in the wrong spelling would be seen
+test("a tree that mixes the two spellings (page node in one, a row in the other) renders, and the row's state in the other spelling reaches the page", async () => {
   const t = JSON.parse(spell(goldenRaw, "ipsov"));
   const row = t["@graph"][0]["schema:hasPart"][0]["ipsov:row"][0];
-  row["ipso:state"] = row["ipsov:state"]; delete row["ipsov:state"];
+  delete row["ipsov:state"]; row["ipso:state"] = "down";
   const s = fresh();
   expect((await mk(s)(put(JSON.stringify(t)))).status).toBe(200);
-  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("changeling");
+  const h = await (await mk(s)(new Request("http://x/"))).text();
+  expect(h).toContain("changeling");
+  expect(h).toContain("health down");
+  const control = JSON.parse(spell(goldenRaw, "ipsov")); expect(page(control, at(60), 900)).not.toContain("health down");
+});
+
+// the new label side, written out literally in ipsov: (not through GL or spell())
+test("ipsov literal: a tree written in ipsov: is accepted, its row state shows, its own staleAfter decides staleness, and a missing one is a 422", async () => {
+  const t = JSON.parse(spell(goldenRaw, "ipsov"));
+  expect(t["@context"]["ipsov"]).toBe("https://ipso.bounded.tools/vocab#");
+  expect(t["@graph"][0]["@type"]).toContain("ipsov:FleetPage");
+  t["@graph"][0]["schema:hasPart"][0]["ipsov:row"][0]["ipsov:state"] = "down";
+  const s = fresh();
+  expect((await mk(s)(put(JSON.stringify(t)))).status).toBe(200);
+  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("health down");
+  expect(page(t, at(900), 600)).not.toContain("Last seen");
+  expect(page(t, at(901), 600)).toContain("Last seen");
+  delete t["@graph"][0]["ipsov:staleAfter"];
+  const r = await mk(fresh())(put(JSON.stringify(t)));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("staleAfter");
+});
+
+// the base rejected a tree whose page node lacks its own staleAfter; a __proto__ key must not be a way round that (relabel used to copy it into the prototype)
+test("a __proto__ key smuggling staleAfter past the schema check is a 422 and leaves the stored tree alone; so is one deeper in", async () => {
+  const t = JSON.parse(goldenRaw); delete t["@graph"][0][`${GL}:staleAfter`];
+  const evil = JSON.stringify(t).replace('"schema:name":"Fleet"', `"schema:name":"Fleet","__proto__":{"${GL}:staleAfter":"not-an-instant"}`);
+  expect(evil).toContain('"__proto__"');
+  const s = fresh();
+  expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+  const r = await mk(s)(put(evil));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("__proto__");
+  const deep = JSON.stringify(golden).replace('"schema:name":"changeling"', '"schema:name":"changeling","__proto__":{"x":1}');
+  expect(deep).toContain('"__proto__"');
+  expect((await mk(s)(put(deep))).status).toBe(422);
+  expect(JSON.parse(readFileSync(join(s, "tree.json"), "utf8"))).toEqual(golden);
+});
+
+test("relabel copies a __proto__ key as an own key and never alters a prototype", () => {
+  const src = JSON.parse('{"__proto__":{"ipso:x":1},"ipso:y":2}');
+  const out = relabel(src, "ipsov");
+  expect(Object.getPrototypeOf(out)).toBeNull();
+  expect(Object.keys(out).sort()).toEqual(["__proto__", "ipsov:y"]);
+  expect(({} as any)["ipsov:x"]).toBeUndefined();
+});
+
+// both spellings of one key: refused on PUT everywhere (one rule), and if one is stored anyway the vendored label wins in the check, the render and the staleness alike
+test("a push carrying both spellings of one key is a 422; a stored one is read with the vendored label winning, for staleness as well", async () => {
+  const other = GL === "ipso" ? "ipsov" : "ipso";
+  const t = JSON.parse(goldenRaw); t["@graph"][0][`${other}:staleAfter`] = "2099-01-01T00:00:00Z";
+  const s = fresh();
+  const r = await mk(s)(put(JSON.stringify(t)));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("both");
+  expect(readdirSync(s)).toEqual([]);
+  // the context's two prefix definitions count as one key too
+  const c = JSON.parse(goldenRaw); c["@context"][other] = "https://ipso.bounded.tools/vocab#";
+  expect((await mk(fresh())(put(JSON.stringify(c)))).status).toBe(422);
+  // stored by hand (an older host could have): the vendored label's own staleAfter decides, as the base would have
+  expect(page(t, at(901), 600)).toContain("Last seen");
+  const s2 = fresh(); writeFileSync(join(s2, "tree.json"), JSON.stringify(t));
+  expect(await (await mk(s2, { now: at(901) })(new Request("http://x/"))).text()).toContain("Last seen");
 });
 
 test("vendoredLabel reads the label the vendored schema requires, and the server targets it", () => {
