@@ -12,6 +12,8 @@ import { config, handler, page } from "../server.ts";
 const here = import.meta.dir;
 const goldenRaw = readFileSync(join(here, "fleet-tree.golden.jsonld"), "utf8");
 const golden = JSON.parse(goldenRaw);
+// the golden is vendored, so it is in whichever label home used when it was vendored (ipso, or ipsov after home's rename); the tests below name it through GL
+const GL: "ipso" | "ipsov" = "ipsov" in golden["@context"] ? "ipsov" : "ipso";
 const OBSERVED = "2026-11-28T18:01:00.000Z";
 const at = (s: number) => Date.parse(OBSERVED) + s * 1000;
 const fresh = () => mkdtempSync(join(tmpdir(), "fleet-state-"));
@@ -34,7 +36,7 @@ test("a tree past its own ipso:staleAfter (observedAt + 900 s here) shows 'Last 
   // the tree's own staleAfter wins over the configured default
   expect(page(golden, at(900), 600)).not.toContain("Last seen");
   // a tree with no ipso:staleAfter falls back to observedAt + the configured seconds (900 by default)
-  const bare = JSON.parse(goldenRaw); delete bare["@graph"][0]["ipso:staleAfter"];
+  const bare = JSON.parse(goldenRaw); delete bare["@graph"][0][`${GL}:staleAfter`];
   expect(page(bare, at(899), 900)).not.toContain("Last seen");
   expect(page(bare, at(901), 900)).toContain("Last seen");
 });
@@ -91,10 +93,10 @@ test("the vendored files are the ones vendor/VENDORED names (re-vendor with flee
 // inputs that pass the schema but a renderer may choke on. The vendored renderer finds the page node by type and decodes ids safely, so those two render;
 // a row with no prov:wasDerivedFrom and a section whose ipso:row is not an array still throw, and those must be a 422 on PUT and a notice (200) on GET.
 const mutate = (f: (t: any) => void) => { const t = JSON.parse(goldenRaw); f(t); return JSON.stringify(t); };
-const row0 = (t: any) => t["@graph"][0]["schema:hasPart"][0]["ipso:row"][0];
+const row0 = (t: any) => t["@graph"][0]["schema:hasPart"][0][`${GL}:row`][0];
 const throwing: [string, string][] = [
   ["a row with no prov:wasDerivedFrom", mutate((t) => { delete row0(t)["prov:wasDerivedFrom"]; })],
-  ["a section whose ipso:row is not an array", mutate((t) => { t["@graph"][0]["schema:hasPart"][0]["ipso:row"] = 5; })],
+  ["a section whose row list is not an array", mutate((t) => { t["@graph"][0]["schema:hasPart"][0][`${GL}:row`] = 5; })],
 ];
 const rendering: [string, string][] = [
   ["the FleetPage node not first in @graph", mutate((t) => { t["@graph"].reverse(); })],
@@ -149,9 +151,96 @@ test("every response carries the Content-Security-Policy; a refused write logs t
 
 test("the rendered page links only to http(s) or in-page targets", async () => {
   const s = fresh();
-  const body = mutate((t) => { const n = t["@graph"][0]["schema:hasPart"].find((x: any) => x["schema:identifier"] === "names")["ipso:row"]; n[0]["schema:url"] = "javascript:alert(1)"; });
+  const body = mutate((t) => { const n = t["@graph"][0]["schema:hasPart"].find((x: any) => x["schema:identifier"] === "names")[`${GL}:row`]; n[0]["schema:url"] = "javascript:alert(1)"; });
   expect((await mk(s)(put(body))).status).toBe(200);
   const h = await (await mk(s)(new Request("http://x/"))).text();
   expect(h).not.toContain("javascript:");
   for (const m of h.matchAll(/<a href="([^"]+)"/g)) expect(m[1]).toMatch(/^(https?:\/\/|#)/);
+});
+
+// ---- both spellings of the vocabulary label (home renamed ipso -> ipsov; same IRI). The golden is vendored, so it carries whichever label the vendored code
+// reads; each test rewrites it into BOTH spellings from its raw text (not through server.ts's relabel) and feeds both. Run: cd fleet && bun test
+import { relabel, vendoredLabel, VENDOR_LABEL } from "../server.ts";
+const spell = (raw: string, label: "ipso" | "ipsov") => raw.replace(/"ipsov?(?=[:"])/g, `"${label}`);
+const LABELS = ["ipso", "ipsov"] as const;
+
+test("the golden really is in one spelling, and spell() makes the other (the test's own premise)", () => {
+  expect(spell(goldenRaw, "ipso")).toContain('"ipso:staleAfter"');
+  expect(spell(goldenRaw, "ipso")).not.toContain("ipsov");
+  expect(spell(goldenRaw, "ipsov")).toContain('"ipsov:staleAfter"');
+  expect(spell(goldenRaw, "ipsov")).toContain('"ipsov": "https://ipso.bounded.tools/vocab#"');
+  expect(spell(goldenRaw, "ipsov")).not.toContain('"ipso:');
+});
+
+for (const label of LABELS) {
+  const raw = spell(goldenRaw, label), tree = JSON.parse(raw);
+  test(`${label}: a tree pushed with this label is accepted, stored exactly as pushed, rendered and served`, async () => {
+    const s = fresh();
+    expect((await mk(s)(put(raw))).status).toBe(200);
+    expect(readFileSync(join(s, "tree.json"), "utf8")).toBe(raw);
+    const h = await (await mk(s, { now: at(90) })(new Request("http://x/"))).text();
+    expect(h).toContain(`<time datetime="${OBSERVED}">`);
+    expect(h).toContain("changeling");
+    expect(h).not.toContain("Last seen");
+    expect(await (await mk(s, { now: at(90) })(new Request("http://x/healthz"))).text()).toBe(`ok observed ${OBSERVED} age 90s\n`);
+  });
+  test(`${label}: the tree's own staleAfter decides staleness, and a tree without one falls back to observedAt + the configured seconds`, () => {
+    expect(page(tree, at(900), 600)).not.toContain("Last seen");
+    expect(page(tree, at(901), 600)).toContain(`Last seen <time datetime="${OBSERVED}">`);
+    const bare = JSON.parse(raw); delete bare["@graph"][0][`${label}:staleAfter`];
+    expect(page(bare, at(599), 600)).not.toContain("Last seen");
+    expect(page(bare, at(601), 600)).toContain("Last seen");
+  });
+  test(`${label}: a page node without its staleAfter is a 422 (the check reads this spelling, it does not skip it)`, async () => {
+    const bad = JSON.parse(raw); delete bad["@graph"][0][`${label}:staleAfter`];
+    expect((await mk(fresh())(put(JSON.stringify(bad)))).status).toBe(422);
+  });
+}
+
+test("both spellings render the very same page", () => {
+  expect(page(JSON.parse(spell(goldenRaw, "ipso")), at(60), 900)).toBe(page(JSON.parse(spell(goldenRaw, "ipsov")), at(60), 900));
+});
+
+test("a stored tree from before the rename is served, and a later push in the new spelling replaces it (the window where data and code disagree)", async () => {
+  const s = fresh();
+  writeFileSync(join(s, "tree.json"), spell(goldenRaw, "ipso"));
+  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("changeling");
+  const next = spell(goldenRaw, "ipsov");
+  expect((await mk(s)(put(next))).status).toBe(200);
+  expect(readFileSync(join(s, "tree.json"), "utf8")).toBe(next);
+  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("changeling");
+});
+
+test("a tree that mixes the two spellings (page node in one, a row in the other) still renders", async () => {
+  const t = JSON.parse(spell(goldenRaw, "ipsov"));
+  const row = t["@graph"][0]["schema:hasPart"][0]["ipsov:row"][0];
+  row["ipso:state"] = row["ipsov:state"]; delete row["ipsov:state"];
+  const s = fresh();
+  expect((await mk(s)(put(JSON.stringify(t)))).status).toBe(200);
+  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain("changeling");
+});
+
+test("vendoredLabel reads the label the vendored schema requires, and the server targets it", () => {
+  expect(vendoredLabel({ $defs: { page: { required: ["@id", "ipso:staleAfter"] } } })).toBe("ipso");
+  expect(vendoredLabel({ $defs: { page: { required: ["@id", "ipsov:staleAfter"] } } })).toBe("ipsov");
+  expect(vendoredLabel({})).toBe("ipso");
+  const real = JSON.parse(readFileSync(join(here, "../vendor/fleet-tree.schema.json"), "utf8"));
+  expect(VENDOR_LABEL).toBe(vendoredLabel(real));
+  expect(JSON.stringify(real)).toContain(`"${VENDOR_LABEL}:staleAfter"`);
+});
+
+test("relabel rewrites names, @type values and the @context prefix, never text; is idempotent; an existing target key wins", () => {
+  const src = { "@context": { ipso: "https://ipso.bounded.tools/vocab#", "ipso:staleAfter": { "@type": "xsd:dateTime" } },
+    "@graph": [{ "@type": ["schema:WebPage", "ipso:FleetPage"], "ipso:row": [{ "@type": "ipso:Row", "schema:text": "ipso:state and ipsov:x stay", "ipso:state": "up" }] }] };
+  const out = relabel(src, "ipsov");
+  expect(out["@context"]).toEqual({ ipsov: "https://ipso.bounded.tools/vocab#", "ipsov:staleAfter": { "@type": "xsd:dateTime" } });
+  expect(out["@graph"][0]["@type"]).toEqual(["schema:WebPage", "ipsov:FleetPage"]);
+  expect(out["@graph"][0]["ipsov:row"][0]).toEqual({ "@type": "ipsov:Row", "schema:text": "ipso:state and ipsov:x stay", "ipsov:state": "up" });
+  expect(relabel(out, "ipsov")).toEqual(out);
+  expect(relabel(out, "ipso")).toEqual(src);
+  expect(relabel({ "ipso:a": 1, "ipsov:a": 2 }, "ipsov")).toEqual({ "ipsov:a": 2 });
+  expect(relabel({ "ipso:a": 1, "ipsov:a": 2 }, "ipso")).toEqual({ "ipso:a": 1 });
+  expect(src["@graph"][0]["ipso:row"]).toBeDefined(); // the input is not mutated
+  // a property that merely starts with the letters is not a label
+  expect(relabel({ ipsology: 1, "ipsoX:y": 2 }, "ipsov")).toEqual({ ipsology: 1, "ipsoX:y": 2 });
 });

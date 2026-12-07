@@ -4,7 +4,7 @@
 //     nothing but loopback reaches this port. OWNER_LOGIN (default empty) is the one login allowed to write: empty refuses every write.
 //   - PUT /tree: owner header, size cap (MAX_BYTES), JSON, schema (vendor/fleet-tree.schema.json), then an atomic replace of $STATE/tree.json.
 //   - PUT also renders the candidate before storing it: a tree that passes the schema but cannot be rendered is a 422 and the stored tree stays.
-//   - GET /: the last good tree, never a blank or error page. When the tree is missing, or past its own ipso:staleAfter (else observedAt + STALE_AFTER,
+//   - GET /: the last good tree, never a blank or error page. When the tree is missing, or past its own ipsov:staleAfter (or ipso:staleAfter, the label before home's rename; both are read) (else observedAt + STALE_AFTER,
 //     default 900 s), a "last seen <time>" notice sits above the content; a stored tree that fails to render serves the same notice page (200).
 //   - Every response carries Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -12,17 +12,42 @@ import { html, esc } from "./vendor/render.ts";
 import { fleetTreeProblems } from "./vendor/schema-check.ts";
 
 export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number };
+const VENDORED_SCHEMA = JSON.parse(readFileSync(new URL("./vendor/fleet-tree.schema.json", import.meta.url), "utf8"));
 export const config = (env: Record<string, string | undefined> = process.env, now = () => Date.now()): Config => ({
   state: env.STATE ?? "/state", owner: env.OWNER_LOGIN ?? "", staleAfter: Number(env.STALE_AFTER ?? 900), maxBytes: Number(env.MAX_BYTES ?? 2 * 1024 * 1024),
-  schema: JSON.parse(readFileSync(new URL("./vendor/fleet-tree.schema.json", import.meta.url), "utf8")), now,
+  schema: VENDORED_SCHEMA, now,
 });
+
+// Two spellings of one vocabulary. home renamed the JSON-LD label ipso -> ipsov (same IRI, https://ipso.bounded.tools/vocab#), and this host meets both: pushed
+// trees from before and after the rename, and vendored code (vendor/, overwritten by vendor.sh) from before and after it. This file is NOT vendored, so the
+// handling lives here and survives a re-vendor. A tree is rewritten to the label the vendored code reads (found in the vendored schema) before the schema check
+// and the renderer see it; the stored copy stays exactly as pushed, so a later re-vendor needs no migration of state.
+const LABEL_RE = /^ipsov?(?=:)/;
+export const vendoredLabel = (schema: any): "ipso" | "ipsov" =>
+  (schema?.$defs?.page?.required ?? []).some((k: unknown) => typeof k === "string" && k.startsWith("ipsov:")) ? "ipsov" : "ipso";
+export const VENDOR_LABEL = vendoredLabel(VENDORED_SCHEMA);
+// Rewrites property names, @type values and the @context prefix definition; never a text value. A key that already exists in the target spelling wins.
+export function relabel(v: any, to: "ipso" | "ipsov", inContext = false): any {
+  if (Array.isArray(v)) return v.map((x) => relabel(x, to, inContext));
+  if (v === null || typeof v !== "object") return v;
+  const out: Record<string, any> = {};
+  const rename = (k: string) => (LABEL_RE.test(k) || (inContext && (k === "ipso" || k === "ipsov")) ? k.replace(/^ipsov?/, to) : k);
+  for (const [k, x] of Object.entries(v)) {
+    const nk = rename(k);
+    if (nk !== k && Object.hasOwn(v, nk)) continue;
+    out[nk] = k === "@type" ? (Array.isArray(x) ? x.map((t) => (typeof t === "string" && LABEL_RE.test(t) ? t.replace(/^ipsov?/, to) : t)) : typeof x === "string" && LABEL_RE.test(x) ? x.replace(/^ipsov?/, to) : x) : relabel(x, to, k === "@context");
+  }
+  return out;
+}
+const isFleetPage = (n: any) => Array.isArray(n["@type"]) && (n["@type"].includes("ipsov:FleetPage") || n["@type"].includes("ipso:FleetPage"));
 
 const treePath = (c: Config) => `${c.state}/tree.json`;
 const readTree = (c: Config): any | null => { try { return JSON.parse(readFileSync(treePath(c), "utf8")); } catch { return null; } };
-const observedOf = (t: any): string | null => { const p = t?.["@graph"]?.find((n: any) => Array.isArray(n["@type"]) && n["@type"].includes("ipso:FleetPage")); return typeof p?.["schema:dateModified"] === "string" ? p["schema:dateModified"] : null; };
+const observedOf = (t: any): string | null => { const p = t?.["@graph"]?.find(isFleetPage); return typeof p?.["schema:dateModified"] === "string" ? p["schema:dateModified"] : null; };
 const CSP = "default-src 'none'; style-src 'unsafe-inline'";
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP } });
-const fieldOf = (t: any, k: string): string | null => { const p = t?.["@graph"]?.find((n: any) => Array.isArray(n["@type"]) && n["@type"].includes("ipso:FleetPage")); return typeof p?.[k] === "string" ? p[k] : null; };
+// a page field by its local name, in whichever spelling the tree uses (the new label first)
+const fieldOf = (t: any, k: string): string | null => { const p = t?.["@graph"]?.find(isFleetPage); const v = p?.[`ipsov:${k}`] ?? p?.[`ipso:${k}`]; return typeof v === "string" ? v : null; };
 // one log line for a refused write: the login seen, control characters stripped, 80 characters at most
 const seen = (v: string | null) => (v === null ? "(none)" : v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 80));
 
@@ -38,11 +63,11 @@ export function page(tree: any | null, nowMs: number, staleAfter: number): strin
   const at = tree ? observedOf(tree) : null;
   if (!tree || !at) return `${FIRST}${notice("No fleet data has been received yet. Last seen: never.")}</main></body></html>\n`;
   let body: string;
-  try { body = html(tree); } catch {
+  try { body = html(relabel(tree, VENDOR_LABEL)); } catch {
     return `${FIRST}${notice(`Last seen <time datetime="${esc(at)}">${esc(at)}</time>: the stored copy could not be rendered, so there is nothing newer to show.`)}</main></body></html>\n`;
   }
-  // stale when past the tree's own ipso:staleAfter; else observedAt + staleAfter seconds
-  const own = Date.parse(fieldOf(tree, "ipso:staleAfter") ?? ""), limit = Number.isFinite(own) ? own : Date.parse(at) + staleAfter * 1000;
+  // stale when past the tree's own staleAfter (ipsov: or ipso:); else observedAt + staleAfter seconds
+  const own = Date.parse(fieldOf(tree, "staleAfter") ?? ""), limit = Number.isFinite(own) ? own : Date.parse(at) + staleAfter * 1000;
   if (!(nowMs > limit)) return body;
   const msg = `Last seen <time datetime="${esc(at)}">${esc(at)}</time>: the fleet has not reported since. What follows is the last good copy.`;
   return body.replace("<main>", `<main>${notice(msg)}`);
@@ -77,8 +102,9 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     if (login !== c.owner) { console.log(`fleet: 403 PUT /tree, Tailscale-User-Login: ${seen(login)}`); return text("forbidden\n", 403); }
     const raw = await readCapped(req, c.maxBytes);
     if (raw === null) return text(`payload over ${c.maxBytes} bytes\n`, 413);
-    let tree: unknown;
-    try { tree = JSON.parse(raw); } catch { return text("not JSON\n", 400); }
+    let pushed: unknown;
+    try { pushed = JSON.parse(raw); } catch { return text("not JSON\n", 400); }
+    const tree = relabel(pushed, VENDOR_LABEL); // checked and rendered in the spelling the vendored code reads; the stored copy is `raw`, as pushed
     const problems = fleetTreeProblems(c.schema, tree);
     if (problems.length) return text(`schema: ${problems.slice(0, 10).join("; ")}\n`, 422);
     try { html(tree as any); } catch (e) { return text(`tree passes the schema but cannot be rendered: ${String((e as Error).message).slice(0, 120)}\n`, 422); }
