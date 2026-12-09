@@ -307,6 +307,18 @@ test("a push carrying both spellings of one key is a 422; a stored one is read w
   expect(await (await mk(s2, { now: at(901) })(new Request("http://x/"))).text()).toContain("Last seen");
 });
 
+test("a push nested deeper than the limit is a 422, not a stack overflow", async () => {
+  const s = fresh();
+  for (const body of ["[".repeat(20000) + "]".repeat(20000), '{"a":'.repeat(20000) + "1" + "}".repeat(20000)]) {
+    const r = await mk(s)(put(body));
+    expect(r.status).toBe(422);
+    expect(await r.text()).toContain("nested deeper than 64");
+  }
+  expect(readdirSync(s)).toEqual([]);
+  // the golden tree is nowhere near the limit
+  expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+});
+
 test("vendoredLabel reads the label the vendored schema requires, and the server targets it", () => {
   expect(vendoredLabel({ $defs: { page: { required: ["@id", "ipso:staleAfter"] } } })).toBe("ipso");
   expect(vendoredLabel({ $defs: { page: { required: ["@id", "ipsov:staleAfter"] } } })).toBe("ipsov");

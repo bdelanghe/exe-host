@@ -42,14 +42,17 @@ export function relabel(v: any, to: "ipso" | "ipsov", inContext = false): any {
 }
 // What a PUT may not carry, so that one tree is checked, rendered and used for staleness, and the base's rejections still hold: a `__proto__` key anywhere, and
 // both spellings of one key in one object (ipso:x with ipsov:x, or the two prefix definitions in @context). Returns the first problem, or null.
-export function spellingProblem(v: any, path = "$", inContext = false): string | null {
+// Also nesting past MAX_DEPTH: this walk and relabel recurse, and a body of brackets under the size cap would otherwise overflow the stack (a 500, not a 422).
+export const MAX_DEPTH = 64;
+export function spellingProblem(v: any, path = "$", inContext = false, depth = 0): string | null {
   if (v === null || typeof v !== "object") return null;
-  if (Array.isArray(v)) { for (const [i, x] of v.entries()) { const p = spellingProblem(x, `${path}[${i}]`, inContext); if (p) return p; } return null; }
+  if (depth > MAX_DEPTH) return `nested deeper than ${MAX_DEPTH}`;
+  if (Array.isArray(v)) { for (const [i, x] of v.entries()) { const p = spellingProblem(x, `${path}[${i}]`, inContext, depth + 1); if (p) return p; } return null; }
   for (const k of Object.keys(v)) {
     if (k === "__proto__") return `${path}: a __proto__ key`;
     const other = LABEL_RE.test(k) ? k.replace(/^ipsov?/, (m) => (m === "ipso" ? "ipsov" : "ipso")) : inContext && (k === "ipso" || k === "ipsov") ? (k === "ipso" ? "ipsov" : "ipso") : null;
     if (other !== null && Object.hasOwn(v, other)) return `${path}: both ${k} and ${other}`;
-    const p = spellingProblem(v[k], `${path}.${k}`, k === "@context"); if (p) return p;
+    const p = spellingProblem(v[k], `${path}.${k}`, k === "@context", depth + 1); if (p) return p;
   }
   return null;
 }
