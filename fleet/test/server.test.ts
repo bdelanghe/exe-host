@@ -1,0 +1,157 @@
+// bun test fleet/test: the fleet page host on a golden tree (the projector's own output, vendored from bdelanghe/home). Run: cd fleet && bun test
+// Checks: fresh tree renders with its observedAt and no notice; a stale tree and a missing tree each show "Last seen" above content (never a blank
+// or error page); PUT /tree needs the owner login (empty OWNER_LOGIN refuses all), the size cap, JSON and the schema, and replaces the tree atomically;
+// /healthz says ok with the age; the vendored files match vendor/VENDORED.
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { config, handler, page } from "../server.ts";
+
+const here = import.meta.dir;
+const goldenRaw = readFileSync(join(here, "fleet-tree.golden.jsonld"), "utf8");
+const golden = JSON.parse(goldenRaw);
+const OBSERVED = "2026-11-28T18:01:00.000Z";
+const at = (s: number) => Date.parse(OBSERVED) + s * 1000;
+const fresh = () => mkdtempSync(join(tmpdir(), "fleet-state-"));
+const mk = (state: string, o: { owner?: string; now?: number; max?: number } = {}) =>
+  handler({ ...config({ STATE: state, OWNER_LOGIN: o.owner ?? "owner@github", MAX_BYTES: String(o.max ?? 2097152) }, () => o.now ?? at(60)) });
+const put = (body: string, login: string | null = "owner@github") => new Request("http://x/tree", { method: "PUT", body, headers: login ? { "tailscale-user-login": login } : {} });
+
+test("a fresh tree renders with its observedAt and no notice", () => {
+  const h = page(golden, at(60), 900);
+  expect(h).toContain(`<time datetime="${OBSERVED}">`);
+  expect(h).toContain("<title>Fleet</title>");
+  expect(h).not.toContain("Last seen");
+});
+
+test("a tree past its own ipso:staleAfter (observedAt + 900 s here) shows 'Last seen <time>' above the last good content", () => {
+  const h = page(golden, at(901), 600);
+  expect(h).toContain(`Last seen <time datetime="${OBSERVED}">${OBSERVED}</time>`);
+  expect(h.indexOf("Last seen")).toBeLessThan(h.indexOf("<h2"));
+  expect(h).toContain("changeling");
+  // the tree's own staleAfter wins over the configured default
+  expect(page(golden, at(900), 600)).not.toContain("Last seen");
+  // a tree with no ipso:staleAfter falls back to observedAt + the configured seconds (900 by default)
+  const bare = JSON.parse(goldenRaw); delete bare["@graph"][0]["ipso:staleAfter"];
+  expect(page(bare, at(899), 900)).not.toContain("Last seen");
+  expect(page(bare, at(901), 900)).toContain("Last seen");
+});
+
+test("a missing or unreadable tree shows 'Last seen: never', not a blank page", async () => {
+  const h = page(null, at(0), 600);
+  expect(h).toContain("Last seen: never");
+  expect(h).toContain("<h1>Fleet</h1>");
+  const r = await mk(fresh())(new Request("http://x/"));
+  expect(r.status).toBe(200);
+  expect(await r.text()).toContain("Last seen: never");
+});
+
+test("PUT /tree: owner only, empty OWNER_LOGIN refuses all, no header refused", async () => {
+  const s = fresh();
+  expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+  expect((await mk(s)(put(goldenRaw, "someone@github"))).status).toBe(403);
+  expect((await mk(s)(put(goldenRaw, null))).status).toBe(403);
+  const closed = handler({ ...config({ STATE: s, OWNER_LOGIN: "" }, () => at(60)) });
+  expect((await closed(put(goldenRaw, ""))).status).toBe(403);
+  expect((await closed(put(goldenRaw))).status).toBe(403);
+  expect((await mk(s)(new Request("http://x/tree", { method: "POST", body: "x", headers: { "tailscale-user-login": "owner@github" } }))).status).toBe(405);
+});
+
+test("PUT /tree: over the cap is 413, non-JSON 400, a schema failure 422 and none of them replaces the stored tree", async () => {
+  const s = fresh();
+  expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+  expect((await mk(s, { max: 100 })(put(goldenRaw))).status).toBe(413);
+  expect((await mk(s)(put("{nope"))).status).toBe(400);
+  const bad = JSON.parse(goldenRaw); delete bad["@graph"][0]["schema:dateModified"];
+  const r = await mk(s)(put(JSON.stringify(bad)));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("schema:dateModified");
+  expect(JSON.parse(readFileSync(join(s, "tree.json"), "utf8"))).toEqual(golden);
+  expect(readdirSync(s)).toEqual(["tree.json"]);
+});
+
+test("GET / serves the stored tree; /healthz says ok with its age, or that there is no tree", async () => {
+  const s = fresh();
+  expect(await (await mk(s)(new Request("http://x/healthz"))).text()).toBe("ok no tree yet\n");
+  await mk(s)(put(goldenRaw));
+  const h = await (await mk(s, { now: at(90) })(new Request("http://x/"))).text();
+  expect(h).toContain(`<time datetime="${OBSERVED}">`);
+  expect(await (await mk(s, { now: at(90) })(new Request("http://x/healthz"))).text()).toBe(`ok observed ${OBSERVED} age 90s\n`);
+  expect((await mk(s)(new Request("http://x/nope"))).status).toBe(404);
+});
+
+test("the vendored files are the ones vendor/VENDORED names (re-vendor with fleet/vendor.sh)", () => {
+  const rows = readFileSync(join(here, "../vendor/VENDORED"), "utf8").trim().split("\n").slice(1).map((l) => l.split(" "));
+  expect(rows.length).toBe(4);
+  for (const [f, sha] of rows) expect(execFileSync("git", ["hash-object", join(here, "..", f!)]).toString().trim()).toBe(sha!);
+});
+
+// inputs that pass the schema but a renderer may choke on. The vendored renderer finds the page node by type and decodes ids safely, so those two render;
+// a row with no prov:wasDerivedFrom and a section whose ipso:row is not an array still throw, and those must be a 422 on PUT and a notice (200) on GET.
+const mutate = (f: (t: any) => void) => { const t = JSON.parse(goldenRaw); f(t); return JSON.stringify(t); };
+const row0 = (t: any) => t["@graph"][0]["schema:hasPart"][0]["ipso:row"][0];
+const throwing: [string, string][] = [
+  ["a row with no prov:wasDerivedFrom", mutate((t) => { delete row0(t)["prov:wasDerivedFrom"]; })],
+  ["a section whose ipso:row is not an array", mutate((t) => { t["@graph"][0]["schema:hasPart"][0]["ipso:row"] = 5; })],
+];
+const rendering: [string, string][] = [
+  ["the FleetPage node not first in @graph", mutate((t) => { t["@graph"].reverse(); })],
+  ["a bad percent-escape in a record id", mutate((t) => { row0(t)["prov:wasDerivedFrom"]["@id"] = "facto:fleet%2"; })],
+];
+
+for (const [name, body] of throwing) {
+  test(`PUT: ${name} passes the schema, cannot render, is a 422 and leaves the stored tree alone`, async () => {
+    const s = fresh();
+    expect((await mk(s)(put(goldenRaw))).status).toBe(200);
+    const r = await mk(s)(put(body));
+    expect(r.status).toBe(422);
+    expect(await r.text()).toContain("cannot be rendered");
+    expect(JSON.parse(readFileSync(join(s, "tree.json"), "utf8"))).toEqual(golden);
+  });
+  test(`GET: a stored tree with ${name} serves the Last seen notice page with 200, not an error`, async () => {
+    const s = fresh();
+    writeFileSync(join(s, "tree.json"), body);
+    const r = await mk(s)(new Request("http://x/"));
+    expect(r.status).toBe(200);
+    const h = await r.text();
+    expect(h).toContain("Last seen");
+    expect(h).toContain(OBSERVED);
+    expect(h).toContain("<h1>Fleet</h1>");
+  });
+}
+for (const [name, body] of rendering) {
+  test(`PUT and GET: ${name} renders, is stored and is served`, async () => {
+    const s = fresh();
+    expect((await mk(s)(put(body))).status).toBe(200);
+    const r = await mk(s)(new Request("http://x/"));
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain("changeling");
+  });
+}
+
+test("every response carries the Content-Security-Policy; a refused write logs the login seen, stripped and cut to 80 characters", async () => {
+  const s = fresh(), lines: string[] = [], orig = console.log;
+  console.log = (x: string) => { lines.push(String(x)); };
+  try {
+    for (const req of [new Request("http://x/"), new Request("http://x/healthz"), new Request("http://x/nope"), put(goldenRaw)]) {
+      expect((await mk(s)(req)).headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    }
+    const r = await mk(s)(put(goldenRaw, "evil\u0007" + "x".repeat(200)));
+    expect(r.status).toBe(403);
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+  } finally { console.log = orig; }
+  expect(lines).toHaveLength(1);
+  const login = lines[0].split("Tailscale-User-Login: ")[1];
+  expect(login).toBe("evil" + "x".repeat(76));
+});
+
+test("the rendered page links only to http(s) or in-page targets", async () => {
+  const s = fresh();
+  const body = mutate((t) => { const n = t["@graph"][0]["schema:hasPart"].find((x: any) => x["schema:identifier"] === "names")["ipso:row"]; n[0]["schema:url"] = "javascript:alert(1)"; });
+  expect((await mk(s)(put(body))).status).toBe(200);
+  const h = await (await mk(s)(new Request("http://x/"))).text();
+  expect(h).not.toContain("javascript:");
+  for (const m of h.matchAll(/<a href="([^"]+)"/g)) expect(m[1]).toMatch(/^(https?:\/\/|#)/);
+});

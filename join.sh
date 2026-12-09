@@ -30,4 +30,11 @@ else
 fi
 
 # Publish each service on the tailnet (plain HTTP inside the tailnet; WireGuard already encrypts it).
-for f in "$SERVICES_D"/*.sh; do [ -f "$f" ] && sh "$f"; done
+# One failing script must not leave the rest unpublished: a skipped service would stay down until the next join or
+# bootstrap. Run them all, then fail naming the ones that failed.
+failed=""
+for f in "$SERVICES_D"/*.sh; do
+  [ -f "$f" ] || continue
+  sh "$f" || failed="$failed ${f##*/}"
+done
+[ -z "$failed" ] || { echo "join: services.d failed:$failed" >&2; exit 1; }

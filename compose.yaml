@@ -50,6 +50,55 @@ services:
     volumes:
       - /opt/exe-host/src/trip-projector/current:/app:ro
 
+  # The fleet page, published as svc:fleet (services.d/fleet.sh). phobos PUSHES the framed fleet tree to PUT /tree (owner login from `tailscale serve`'s
+  # Tailscale-User-Login header, 2 MiB cap, schema-checked); GET / renders the last good copy with a "last seen" notice when it is past its own ipso:staleAfter (else 900 s); /healthz.
+  # Fetches nothing and holds no secret. /etc/exe-host/fleet/env sets OWNER_LOGIN (empty refuses every write). Loopback 127.0.0.1:7491 (host networking,
+  # the server binds loopback only, which is what makes the header trustworthy). State: the last good tree at /srv/state/fleet/tree.json.
+  fleet:
+    build: ./fleet
+    profiles: ["fleet"]
+    restart: unless-stopped
+    user: "10006:10006"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: host
+    working_dir: /app
+    environment:
+      PORT: "7491"
+      STATE: /state
+      STALE_AFTER: "900" # only for a tree that carries no ipso:staleAfter of its own
+    env_file: /etc/exe-host/fleet/env
+    tmpfs:
+      - /tmp
+    volumes:
+      - /srv/state/fleet:/state
+
+  # The Empathic hub page, published as svc:emp-hub (services.d/emp-hub.sh): the same shape as `fleet` above. phobos PUSHES one JSON payload (its local
+  # empathic repos, Empathic goals, links) to PUT /tree (owner login from `tailscale serve`'s Tailscale-User-Login header, 2 MiB cap, schema-checked); GET /
+  # renders the last good copy as plain semantic HTML, with a "Last seen" notice past 15 minutes (STALE_AFTER 900); /healthz. Fetches nothing and holds no
+  # secret. /etc/exe-host/emp-hub/env sets OWNER_LOGIN (empty refuses every write). Loopback 127.0.0.1:7492 (host networking, the server binds loopback only,
+  # which is what makes the header trustworthy). State: the last good payload at /srv/state/emp-hub/tree.json.
+  emp-hub:
+    build: ./emp-hub
+    profiles: ["emp-hub"]
+    restart: unless-stopped
+    user: "10007:10007"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: host
+    working_dir: /app
+    environment:
+      PORT: "7492"
+      STATE: /state
+      STALE_AFTER: "900"
+    env_file: /etc/exe-host/emp-hub/env
+    tmpfs:
+      - /tmp
+    volumes:
+      - /srv/state/emp-hub:/state
+
   # Option A: facto's Postgres on this host. Exclusive with facto-db below (both want 127.0.0.1:5432).
   # DB facto, role facto, loopback 5432, data /srv/state/facto-pg (uid 10003). Password: /etc/exe-host/facto-pg/password.
   # Image tag is NOT pinned by digest and the version must be >= phobos' (check `select version()` there).
