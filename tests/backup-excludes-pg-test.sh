@@ -20,7 +20,14 @@ case "\$1" in
   exec) [ "\$PG" = broken ] && exit 1; [ "\$PG" = empty ] && exit 0; echo "DUMP-\$PG" ;;
 esac
 STUB
-chmod +x "$t/bin/restic" "$t/bin/docker"
+# df: the real one, unless DF_FREE names the free KiB to report.
+real_df=$(command -v df)
+cat > "$t/bin/df" <<STUB
+#!/bin/sh
+[ -n "\${DF_FREE:-}" ] || exec "$real_df" "\$@"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nfs 100 100 %s 100%% /\n' "\$DF_FREE"
+STUB
+chmod +x "$t/bin/restic" "$t/bin/docker" "$t/bin/df"
 
 fail=0
 no() { echo "FAIL: $*"; fail=1; }
@@ -54,7 +61,19 @@ for how in broken empty; do
   [ ! -e "$t/dump/.facto.dump.new" ] || no "a $how pg_dump left its temp file behind"
 done
 
-# 4. facto-pg is not running: no dump is attempted, and the backup runs as before.
+# 3b. No room for another dump beside the last one: no dump is started, the rest is backed up, the run exits non-zero.
+if DF_FREE=0 run three 2>/dev/null; then no "a full disk did not fail the run"; fi
+grep -q '^docker exec ' "$t/calls" && no "pg_dump was started with no room for it"
+[ -n "$(backup_line)" ] || no "a full disk stopped the backup of everything else"
+[ "$(cat "$t/dump/facto.dump")" = DUMP-one ] || no "a full disk lost the last good dump"
+
+# 3c. facto-pg is set up (its password file exists) but not running: the run exits non-zero, the rest is backed up.
+mkdir -p "$t/etc/facto-pg"; : > "$t/etc/facto-pg/password"
+if run down 2>/dev/null; then no "facto-pg set up but down did not fail the run"; fi
+[ -n "$(backup_line)" ] || no "facto-pg set up but down stopped the backup of everything else"
+rm -rf "$t/etc/facto-pg"
+
+# 4. facto-pg is not set up and not running: no dump is attempted, and the backup runs as before.
 rm -rf "$t/dump"
 run down || no "backup.sh failed with facto-pg down"
 grep -q '^docker exec ' "$t/calls" && no "pg_dump was attempted with facto-pg down"
