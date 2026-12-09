@@ -51,5 +51,5 @@ systemctl enable --now exe-host-backup.timer exe-host-join.timer
 # join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so publish what this pull
 # added, changed or enabled now: every services.d script, each of which checks its own `enabled` file. A no-op off the tailnet (the join timer
 # publishes on the next join). Idempotent; a failure is a warning, join.sh names the scripts that failed.
-/usr/local/sbin/exe-host-join publish || echo "warning: some services were not published (see above; the join timer retries on the next join)"
+/usr/local/sbin/exe-host-join publish || echo "warning: some services were not published (see above; they are retried on the next bootstrap run or the next join)"
 echo "bootstrap done: $(git rev-parse --short HEAD)"
