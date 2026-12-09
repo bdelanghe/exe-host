@@ -12,8 +12,10 @@ export const validate = (root: any, s: any, v: any, path = "$"): string[] => {
   const e: string[] = [];
   if (t === "string") {
     if (s.minLength && v.length < s.minLength) e.push(`${path}: shorter than ${s.minLength}`);
-    if (s.maxLength !== undefined && v.length > s.maxLength) e.push(`${path}: longer than ${s.maxLength}`);
-    if (s.pattern && !new RegExp(s.pattern).test(v)) e.push(`${path}: does not match ${s.pattern}`);
+    const tooLong = s.maxLength !== undefined && v.length > s.maxLength;
+    if (tooLong) e.push(`${path}: longer than ${s.maxLength}`);
+    // a string already over its length bound is not matched against the pattern: one long value must not cost a regex's worst case
+    if (s.pattern && !tooLong && !new RegExp(s.pattern).test(v)) e.push(`${path}: does not match ${s.pattern}`);
   }
   if ((t === "integer" || t === "number") && s.minimum !== undefined && v < s.minimum) e.push(`${path}: below ${s.minimum}`);
   if (t === "array") {
@@ -30,8 +32,8 @@ export const validate = (root: any, s: any, v: any, path = "$"): string[] => {
   }
   return e;
 };
-// What the schema subset cannot say: each repo's status is the first of its reasons, blocked is in reasons exactly when blockedBy is a non-empty string, and an
-// unreadable repository is never also clean or no-wip.
+// What the schema subset cannot say: each repo's status is the first of its reasons, blocked is in reasons exactly when blockedBy is a non-empty string, an
+// unreadable repository is never also clean or no-wip, and the pulse's tallies count exactly its activities (below).
 const consistency = (p: any): string[] => {
   const e: string[] = [];
   (Array.isArray(p?.repos) ? p.repos : []).forEach((r: any, i: number) => {
@@ -42,6 +44,22 @@ const consistency = (p: any): string[] => {
     if (r?.status === "blocked" && !has) e.push(`${at}: status blocked needs a non-empty blockedBy`);
     if (rs.includes("unreadable") && (rs.includes("clean") || rs.includes("no-wip"))) e.push(`${at}: an unreadable repository is neither clean nor no-wip`);
   });
+  // the pulse: ids unique, newest first, and each tally counts exactly the activities sent (so a drill-in's count is what its screen holds); an
+  // unavailable pulse lists nothing
+  const pu = p?.pulse;
+  if (pu && typeof pu === "object" && Array.isArray(pu.activities)) {
+    const acts: any[] = pu.activities;
+    if (pu.status === "unavailable" && (acts.length || [pu.byKind, pu.byRepository, pu.byPerson].some((t) => Array.isArray(t) && t.length))) e.push("$.pulse: an unavailable pulse lists nothing");
+    if (new Set(acts.map((a) => a?.id)).size !== acts.length) e.push("$.pulse.activities: an id repeats");
+    for (let i = 1; i < acts.length; i++) if (Date.parse(acts[i]?.time) > Date.parse(acts[i - 1]?.time)) { e.push(`$.pulse.activities[${i}]: not newest first`); break; }
+    for (const [k, f] of [["byKind", "kind"], ["byRepository", "repository"], ["byPerson", "actor"]] as const) {
+      const want = new Map<string, number>();
+      for (const a of acts) want.set(String(a?.[f]), (want.get(String(a?.[f])) ?? 0) + 1);
+      const got: any[] = Array.isArray(pu[k]) ? pu[k] : [];
+      const same = got.length === want.size && got.every((t) => want.get(t?.key) === t?.count);
+      if (!same) e.push(`$.pulse.${k}: does not count exactly the activities sent`);
+    }
+  }
   return e;
 };
 export const empHubProblems = (schema: any, payload: unknown): string[] => { const e = validate(schema, schema, payload); return e.length ? e : consistency(payload); };

@@ -1,4 +1,4 @@
-home d1cf71a89391921523ddf5e1539cabd99f73843b
-vendor/emp-hub.schema.json 4852da4f3c8b958568f6c677c7c31c8227fd8849
-vendor/schema-check.ts fc16b720832f77c720e1bc09b30144632a037902
-test/golden.json cb32f7427e54d8c099350bcbfb77d8ebf5ee9a82
+home 04bb56c6bd6ea5c3dc300a49d4f3ffda0ea3a8a4
+vendor/emp-hub.schema.json 18b48d5dcbe6a1d558fe40759d787961a631ee7f
+vendor/schema-check.ts 0d270b9d3bde2176a7b14f98ffec00a095f5e2fe
+test/golden.json 01f4a2bd4da4612dc59e783ff8f9e21a3fc8b2e7

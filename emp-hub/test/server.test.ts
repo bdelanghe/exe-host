@@ -4,6 +4,8 @@
 // no dead ends; precedence and the "More" door; nothing-needs-you; every other route (quiet repo, non-cycle open goal, /repos, /goals, /meetings,
 // /links) is 404; duplicate repository names are both reachable; pagination boundaries; escaping; the stale/no-data notices; an older-collector
 // payload never throws; PUT /tree's contract is unchanged.
+// The pulse (/pulse[/N], /pulse/{repos,people,kinds}[/N], /pulse/{repo,person,kind}/<slug>[/N]) is tested at the end: the golden's pulse holds
+// invented events only (people ana-example, ben-example, fixture-bot[bot]; repositories alpha and beta).
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -380,7 +382,7 @@ test("a repository screen carries the Changeling tile after facto when the wip i
   expect(() => crawlAll(old, at(60), 900)).not.toThrow();
 });
 
-// ---- performance: the PUT check builds the model once and crawls every screen; this cut has only a few dozen screens even at schema bounds, so a
+// ---- performance: the PUT check builds the model once and crawls every screen (a full pulse alone adds up to 812, tested at the end), so a
 // full crawl (not a sampled one) is the check. Measured on the real payload (18 routes) and at the schema's upper bounds (500 repos x 2000 branches,
 // 500 goals): both complete well inside a generous, non-flaky bound.
 test("the PUT render check (crawlAll) completes quickly, including at a schema-legal large size", () => {
@@ -487,4 +489,186 @@ test("the schema bounds list sizes and string length", () => {
   expect(empHubProblems(schema, withRepos(Array.from({ length: 501 }, (_, i) => repo(`r${i}`)))).join()).toContain("more than 500 items");
   expect(empHubProblems(schema, withRepos([repo("x".repeat(2001))])).join()).toContain("longer than 2000");
   expect(empHubProblems(schema, withRepos([repo("x")]))).toEqual([]);
+});
+
+// ---- the pulse
+const thingsOf = (h: string) => [...h.matchAll(/<li class="thing">([\s\S]*?)<\/li>/g)].map((x) => x[1]);
+const textOf = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+// a pulse built from activities, its tallies counted the way the collector counts them (most first, then key)
+const tallyOf = (acts: any[], f: string) => { const m = new Map<string, number>(); for (const a of acts) m.set(a[f], (m.get(a[f]) ?? 0) + 1); return [...m].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)); };
+const withPulse = (acts: any[], over: any = {}) => { const g = JSON.parse(goldenRaw); g.pulse = { ...g.pulse, activities: acts, byKind: tallyOf(acts, "kind"), byRepository: tallyOf(acts, "repository"), byPerson: tallyOf(acts, "actor"), ...over }; return g; };
+const act = (i: number, o: any = {}) => ({ id: `activity:github:${5000 - i}`, actor: "ana-example", kind: "push", repository: "empathic/alpha", branch: "main", time: new Date(Date.parse(OBSERVED) - i * 60000).toISOString(), link: `https://github.com/empathic/alpha/commits/main`, summary: `ana-example pushed to main in alpha (${i}).`, ...o });
+
+test("the golden's pulse: Home has one Pulse door in its info line; the crawl reaches /pulse, its pages, the three indexes and every drill-in", () => {
+  const home = renderRoute(golden, "/", at(60), 900).html;
+  expect(home).toContain(`<a href="/pulse">Pulse</a>: 11 GitHub events since <time datetime="2026-11-23T20:00:00.000Z">23 Nov 2026, 20:00 UTC</time>.`);
+  const visited = crawlAll(golden, at(60), 900).filter((p) => p.startsWith("/pulse")).sort();
+  expect(visited).toEqual([
+    "/pulse", "/pulse/2", "/pulse/kind/branch", "/pulse/kind/comment", "/pulse/kind/issue", "/pulse/kind/other", "/pulse/kind/pull-request", "/pulse/kind/push", "/pulse/kind/release", "/pulse/kind/review",
+    "/pulse/kinds", "/pulse/kinds/2", "/pulse/people", "/pulse/person/ana-example", "/pulse/person/ben-example", "/pulse/person/fixture-bot-bot", "/pulse/repo/alpha", "/pulse/repo/beta", "/pulse/repos",
+  ]);
+});
+
+test("/pulse: six sentences newest first, each its sentence then its time as one link to GitHub; then a second page; nav has the paging doors and By repository, person, kind", () => {
+  const h = renderRoute(golden, "/pulse", at(60), 900).html;
+  const t = thingsOf(h);
+  expect(t.length).toBe(6);
+  for (const x of t) expect(x).toMatch(/^<a href="https:\/\/github\.com\/[^"]+">[^<]+ <time datetime="[^"]+">[^<]+<\/time><\/a>$/);
+  expect(t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))).toEqual([...t.map((x) => Date.parse(x.match(/datetime="([^"]+)"/)![1]))].sort((a, b) => b - a));
+  expect(textOf(t[0])).toBe("ben-example starred beta. 30 Nov 2026, 19:40 UTC");
+  expect(h).toContain(`<a href="/pulse/2">Next: events 7 to 11 of 11</a>`);
+  for (const d of [`<a href="/pulse/repos">By repository</a>`, `<a href="/pulse/people">By person</a>`, `<a href="/pulse/kinds">By kind</a>`]) expect(h).toContain(d);
+  expect(thingsOf(renderRoute(golden, "/pulse/2", at(60), 900).html).length).toBe(5);
+  expect(renderRoute(golden, "/pulse/3", at(60), 900).status).toBe(404);
+});
+
+test("an index door's count is what its drill-in holds, across its pages", () => {
+  for (const [dim, idx] of [["repo", "repos"], ["person", "people"], ["kind", "kinds"]]) {
+    for (let n = 1; ; n++) {
+      const r = renderRoute(golden, `/pulse/${idx}${n > 1 ? `/${n}` : ""}`, at(60), 900);
+      if (r.status === 404) { expect(n).toBeGreaterThan(1); break; }
+      for (const [, href, count] of r.html.matchAll(/<a class="door" href="([^"]+)"><b>[^<]+<\/b><span class="sub">(\d+) events?<\/span>/g)) {
+        expect(href.startsWith(`/pulse/${dim}/`)).toBe(true);
+        let held = 0;
+        for (let p = 1; ; p++) { const d = renderRoute(golden, `${href}${p > 1 ? `/${p}` : ""}`, at(60), 900); if (d.status === 404) break; held += thingsOf(d.html).length; }
+        expect(held, href).toBe(Number(count));
+      }
+    }
+  }
+});
+
+test("a drill-in: one repository's sentences, its lede says how many, Back goes to its index", () => {
+  const h = renderRoute(golden, "/pulse/repo/alpha", at(60), 900).html;
+  expect(h).toContain("<h1>Pulse: alpha</h1>");
+  expect(h).toContain("6 GitHub events in alpha since");
+  expect(thingsOf(h).every((x) => x.includes("in alpha"))).toBe(true);
+  expect(h).toContain(`<a href="/pulse/repos">By repository</a>`);
+  expect(renderRoute(golden, "/pulse/repo/gamma", at(60), 900).status).toBe(404);
+  expect(renderRoute(golden, "/pulse/person/nobody", at(60), 900).status).toBe(404);
+  expect(renderRoute(golden, "/pulse/kind/star", at(60), 900).status).toBe(404);
+});
+
+test("Home keeps at most six things with a pulse, whether five, six or more items need him, and the Pulse door is always reachable", () => {
+  for (const extra of [3, 4, 8]) {
+    const g = JSON.parse(goldenRaw);
+    for (let i = 0; i < extra; i++) g.repos.push({ ...JSON.parse(goldenRaw).repos[0], name: `blocked${i}`, status: "blocked", reasons: ["blocked"], blockedBy: "waiting" });
+    const h = renderRoute(g, "/", at(60), 900).html;
+    expect(count(h, /<li class="thing">/g), `${extra}`).toBeLessThanOrEqual(6);
+    expect(h).toContain(`<a href="/pulse">Pulse</a>`);
+    expect(() => crawlAll(g, at(60), 900)).not.toThrow();
+  }
+});
+
+test("no pulse (an older collector): every route renders exactly as with the pulse, minus the Pulse line, and no /pulse route exists", () => {
+  const old = JSON.parse(goldenRaw); delete old.pulse;
+  const routes = crawlAll(old, at(60), 900);
+  expect(routes.some((p) => p.startsWith("/pulse"))).toBe(false);
+  for (const p of routes) {
+    const a = renderRoute(old, p, at(60), 900).html, b = renderRoute(golden, p, at(60), 900).html;
+    expect(a, p).toBe(p === "/" ? b.replace(/ <a href="\/pulse">Pulse<\/a>: [^<]*<time[^>]*>[^<]*<\/time>\./, "") : b);
+  }
+  for (const p of ["/pulse", "/pulse/repos", "/pulse/repo/alpha"]) expect(renderRoute(old, p, at(60), 900).status, p).toBe(404);
+});
+
+test("an unavailable pulse is one line on Home and no screen; an ok pulse with nothing in it is neither", () => {
+  const un = withPulse([], { status: "unavailable", note: "the pulse state file is not JSON", polledAt: null, since: null });
+  expect(empHubProblems(JSON.parse(readFileSync(join(here, "../vendor/emp-hub.schema.json"), "utf8")), un)).toEqual([]);
+  const h = renderRoute(un, "/", at(60), 900).html;
+  expect(h).toContain("Pulse: not available. the pulse state file is not JSON");
+  expect(h).not.toContain(`href="/pulse"`);
+  expect(renderRoute(un, "/pulse", at(60), 900).status).toBe(404);
+  const empty = withPulse([]);
+  expect(renderRoute(empty, "/", at(60), 900).html).not.toContain("Pulse");
+  expect(renderRoute(empty, "/pulse", at(60), 900).status).toBe(404);
+});
+
+test("two identical sentences on one screen get (2), so every link's text differs; a truncated pulse says 'the newest'", () => {
+  const same = act(1);
+  const g = withPulse([same, { ...same, id: "activity:github:1" }], { truncated: true });
+  const t = thingsOf(renderRoute(g, "/pulse", at(60), 900).html).map(textOf);
+  expect(t[1]).toBe(`${t[0]} (2)`);
+  expect(renderRoute(g, "/", at(60), 900).html).toContain("Pulse</a>: the newest 2 GitHub events since");
+  crawl(g, at(60), 900);
+});
+
+test("pulse text is escaped, a slug is derived (never the raw key), and a link that is not http(s) is no link", () => {
+  const evil = withPulse([act(1, { actor: "ana-example", summary: `<img src=x onerror=alert(1)> pushed`, repository: "empathic/a.b_c", link: "javascript:alert(1)" })]);
+  const screens = crawl(evil, at(60), 900);
+  for (const s of screens) { expect(s.html).not.toContain("<img"); expect(s.html).not.toMatch(/href="javascript/); }
+  expect(screens.map((s) => s.path)).toContain("/pulse/repo/a-b-c");
+});
+
+test("parseRoute: the pulse's shapes, canonical pages only", () => {
+  expect(parseRoute("/pulse")).toEqual({ k: "pulse", page: 1 });
+  expect(parseRoute("/pulse/2")).toEqual({ k: "pulse", page: 2 });
+  expect(parseRoute("/pulse/repos")).toEqual({ k: "pulseIndex", dim: "repo", page: 1 });
+  expect(parseRoute("/pulse/people/3")).toEqual({ k: "pulseIndex", dim: "person", page: 3 });
+  expect(parseRoute("/pulse/kinds")).toEqual({ k: "pulseIndex", dim: "kind", page: 1 });
+  expect(parseRoute("/pulse/repo/alpha")).toEqual({ k: "pulseBy", dim: "repo", slug: "alpha", page: 1 });
+  expect(parseRoute("/pulse/person/ana-example/2")).toEqual({ k: "pulseBy", dim: "person", slug: "ana-example", page: 2 });
+  for (const p of ["/pulse/1", "/pulse/0", "/pulse/", "/pulse/foo", "/pulse/repos/1", "/pulse/repo", "/pulse/repo/", "/pulse/repo/x/1", "/pulse/repo/x/y/z", "/pulse/repo/%E0%A4%A"]) expect(parseRoute(p), p).toBeNull();
+});
+
+test("PUT /tree refuses a pulse whose tallies do not count its activities", async () => {
+  const bad = JSON.parse(goldenRaw); bad.pulse.byPerson[0].count += 1;
+  const r = await mk(fresh())(put(JSON.stringify(bad)));
+  expect(r.status).toBe(422);
+  expect(await r.text()).toContain("$.pulse.byPerson: does not count exactly");
+});
+
+test("the PUT render check with a pulse at its bound (300 activities, 300 repositories, 300 people) stays quick", () => {
+  const acts = Array.from({ length: 300 }, (_, i) => act(i, { actor: `person-${i}`, repository: `empathic/repo-${i}`, kind: ["push", "branch", "comment"][i % 3] }));
+  const g = withPulse(acts);
+  const t0 = performance.now();
+  const visited = crawlAll(g, at(60), 900);
+  const ms = performance.now() - t0;
+  // /pulse 50 pages; repos and people indexes 50 each, kinds 1; 300 + 300 one-page drill-ins; three kinds of 100 events, 17 pages each
+  expect(visited.filter((p) => p.startsWith("/pulse")).length).toBe(50 + 50 + 50 + 1 + 300 + 300 + 3 * 17);
+  expect(ms, `crawlAll with a full pulse took ${ms.toFixed(0)}ms`).toBeLessThan(5000);
+});
+
+// ---- review fixes (2026-12-03)
+test("two same sentences in the same minute but different seconds still get (2): the guard keys on the rendered text", () => {
+  const a = act(0, { time: "2026-11-30T19:05:40Z" }), b = { ...a, id: "activity:github:1", time: "2026-11-30T19:05:10Z" };
+  const t = thingsOf(renderRoute(withPulse([a, b]), "/pulse", at(60), 900).html).map(textOf);
+  expect(t[0]).toBe("ana-example pushed to main in alpha (0). 30 Nov 2026, 19:05 UTC");
+  expect(t[1]).toBe(`${t[0]} (2)`);
+});
+
+test("two repositories with one short name under different owners show owner/name, and only then", () => {
+  const g = withPulse([act(0, { repository: "org-a/alpha" }), act(1, { repository: "org-b/alpha" }), act(2, { repository: "org-a/beta" })]);
+  const idx = renderRoute(g, "/pulse/repos", at(60), 900).html;
+  const labels = [...idx.matchAll(/<a class="door" href="[^"]+"><b>([^<]+)<\/b>/g)].map((x) => x[1]).sort();
+  expect(labels).toEqual(["beta", "org-a/alpha", "org-b/alpha"]);
+  crawl(g, at(60), 900);
+  expect(renderRoute(g, "/pulse/repo/org-b-alpha", at(60), 900).html).toContain("<h1>Pulse: org-b/alpha</h1>");
+});
+
+test("an activity whose link is not safe links to its repository on GitHub instead; with no safe repository URL it is plain text", () => {
+  const h = renderRoute(withPulse([act(0, { link: "javascript:alert(1)" })]), "/pulse", at(60), 900).html;
+  expect(thingsOf(h)[0]).toStartWith(`<a href="https://github.com/empathic/alpha">`);
+  // a repository that would not make a safe URL (not schema-legal: the renderer still never links it)
+  const h2 = renderRoute(withPulse([act(0, { link: "javascript:alert(1)", repository: `x/"onmouseover` })]), "/pulse", at(60), 900).html;
+  expect(thingsOf(h2)[0]).not.toContain("<a ");
+});
+
+test("a drill-in has a door straight back to Pulse", () => {
+  for (const p of ["/pulse/repo/alpha", "/pulse/person/ben-example", "/pulse/kind/push"]) expect(renderRoute(golden, p, at(60), 900).html, p).toContain(`<a href="/pulse">Pulse</a>`);
+});
+
+// ---- second review fixes (2026-12-03)
+test("a short-name clash is found whatever the case: x/Alpha beside empathic/alpha both read owner/name", () => {
+  const g = withPulse([act(0, { repository: "x/Alpha" }), act(1, { repository: "empathic/alpha" })]);
+  const idx = renderRoute(g, "/pulse/repos", at(60), 900).html;
+  expect([...idx.matchAll(/<a class="door" href="[^"]+"><b>([^<]+)<\/b>/g)].map((x) => x[1]).sort()).toEqual(["empathic/alpha", "x/Alpha"]);
+  crawl(g, at(60), 900);
+});
+
+test("an ok pulse whose since is null says no 'since' clause, on Home and on its screens", () => {
+  const g = withPulse([act(0)], { since: null });
+  for (const p of ["/", "/pulse", "/pulse/repo/alpha"]) {
+    const h = renderRoute(g, p, at(60), 900).html;
+    expect(h, p).not.toContain("since unknown");
+  }
+  expect(renderRoute(g, "/", at(60), 900).html).toContain(`<a href="/pulse">Pulse</a>: 1 GitHub event.`);
 });
