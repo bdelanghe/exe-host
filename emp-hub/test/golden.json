@@ -1,0 +1,248 @@
+{
+ "schema": "emp-hub/1",
+ "observedAt": "2026-11-30T20:00:00.000Z",
+ "host": "phobos",
+ "root": "/TMP/empathic",
+ "wipBranch": "wip/bdelanghe",
+ "authorRule": "commits by the owner's configured git identities",
+ "repos": [
+  {
+   "name": "alpha",
+   "path": "/TMP/empathic/alpha",
+   "github": "https://github.com/empathic/alpha",
+   "defaultBranch": "main",
+   "branch": "wip/bdelanghe",
+   "head": "83b04f7",
+   "lastCommit": "2026-11-04T10:00:00Z",
+   "wip": {
+    "local": true,
+    "origin": true,
+    "aheadOfMain": 2,
+    "behindMain": 1,
+    "aheadOfOrigin": 1,
+    "behindOrigin": 0
+   },
+   "uncommitted": 1,
+   "otherLocalBranches": [
+    "stray",
+    "wt-branch"
+   ],
+   "otherRemoteBranchesByBobby": [
+    "cake-cut/one"
+   ],
+   "worktrees": [
+    {
+     "path": "/TMP/empathic/alpha.wt",
+     "branch": "wt-branch",
+     "head": "a0896f2d",
+     "uncommitted": 0,
+     "missing": false
+    }
+   ],
+   "problems": [],
+   "health": {
+    "branches": 4,
+    "extraBranches": [
+     "main",
+     "stray",
+     "wt-branch"
+    ],
+    "extraBranchCount": 3,
+    "worktrees": 2,
+    "stashes": 0,
+    "dirty": 1,
+    "onBranch": "wip/bdelanghe",
+    "wipAhead": 2,
+    "wipBehind": 1,
+    "wipPushed": false,
+    "ok": false
+   },
+   "cake": false,
+   "status": "dirty",
+   "reasons": [
+    "dirty",
+    "needs-rebase",
+    "extra-branches",
+    "unpushed",
+    "ahead"
+   ],
+   "blockedBy": null
+  },
+  {
+   "name": "beta",
+   "path": "/TMP/empathic/beta",
+   "github": null,
+   "defaultBranch": "main",
+   "branch": "main",
+   "head": "03fe32b",
+   "lastCommit": "2026-10-01T10:00:00Z",
+   "wip": {
+    "local": false,
+    "origin": false,
+    "aheadOfMain": null,
+    "behindMain": null,
+    "aheadOfOrigin": null,
+    "behindOrigin": null
+   },
+   "uncommitted": 0,
+   "otherLocalBranches": [],
+   "otherRemoteBranchesByBobby": [],
+   "worktrees": [],
+   "problems": [],
+   "health": {
+    "branches": 1,
+    "extraBranches": [
+     "main"
+    ],
+    "extraBranchCount": 1,
+    "worktrees": 1,
+    "stashes": 0,
+    "dirty": 0,
+    "onBranch": "main",
+    "wipAhead": null,
+    "wipBehind": null,
+    "wipPushed": false,
+    "ok": false
+   },
+   "cake": false,
+   "status": "no-wip",
+   "reasons": [
+    "no-wip"
+   ],
+   "blockedBy": null
+  }
+ ],
+ "notRepos": [
+  "not-git"
+ ],
+ "goals": {
+  "status": "ok",
+  "note": "",
+  "items": [
+   {
+    "id": "goal:cake-forge-trait-no-auth",
+    "name": "cake: forge trait in its own types, GitHub and GitLab behind it, no auth in cake",
+    "status": "in-progress",
+    "account": "work",
+    "owner": "work-break-glass",
+    "next": "Agent on branch forge-trait (bdelanghe/cake). gh-over-http (f38aab9) is pushed: no gh process. Then review, PR, verdict.",
+    "doc": null,
+    "observedAt": "2026-12-01T02:35:01Z",
+    "repo": null,
+    "priority": 2,
+    "context": "Bobby 12-01: \"we need cake to be built on its own abstactions and use the other tools as abstract services. we should add gitlab support now so that it is clear\"; \"no auth for cake\"",
+    "surface": "emp-hub",
+    "why": [
+     "surface"
+    ]
+   },
+   {
+    "id": "goal:cycle-2026-11-30-claxbot-ability-to-pay",
+    "name": "Cycle 2026-11-30: ClaxBot ability to pay (Stripe). Board: BD - BUY MORE!",
+    "status": "open",
+    "account": "work",
+    "owner": "bobby",
+    "next": "Scope first: read clax docs/superpowers/specs/2026-10-21-claxbot-design.md, find what billing exists, write the plan (what is sold, Stripe objects, entitlement check, webhooks, test mode). Decisions on price and the Stripe account are Bobby's and Alex's",
+    "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
+    "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
+    "priority": 1,
+    "context": "whiteboard, Cycle Planning 2026-11-30",
+    "surface": null,
+    "why": [
+     "cycle"
+    ]
+   },
+   {
+    "id": "goal:cycle-2026-11-30-clax-dev-attention-overload",
+    "name": "Cycle 2026-11-30: Clax.dev attention overload (board: AK+BD; handwriting unsure)",
+    "status": "open",
+    "account": "work",
+    "owner": "bobby",
+    "next": "Confirm the wording with Bobby; scope with Alex",
+    "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
+    "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
+    "priority": 7,
+    "context": "whiteboard, Cycle Planning 2026-11-30",
+    "surface": null,
+    "why": [
+     "cycle"
+    ]
+   },
+   {
+    "id": "goal:cycle-2026-11-30-feedback-engine-setup",
+    "name": "Cycle 2026-11-30: Clax Feedback Engine setup (board: BD? AK)",
+    "status": "open",
+    "account": "work",
+    "owner": "bobby",
+    "next": "Owner undecided between Bobby and Alex: confirm, then scope. BB has consumption of a queue",
+    "doc": "https://empathic.zulipchat.com/#narrow/channel/515704-whiteboard/topic/2026-11-30.20Cycle.20Planning",
+    "observedAt": "2026-11-30T19:57:44Z",
+    "repo": null,
+    "priority": null,
+    "context": "whiteboard, Cycle Planning 2026-11-30",
+    "surface": null,
+    "why": [
+     "cycle"
+    ]
+   }
+  ]
+ },
+ "meetings": [
+  {
+   "id": "meeting:cycle-planning-2026-11-30",
+   "name": "Cycle Planning",
+   "startTime": "2026-11-30T13:00:00-05:00",
+   "summary": "Two-week cycle planning to Friday 11 December. Focus: make Clax and Claxbot good enough for random users. Priorities: feedback engine setup with low friction and queue consumption, Claxbot inside Clax and in-app payment by card, clax.dev bring-your-own-bot onboarding and attention overload, and local Clax README, permissions and security. Alex Kesling takes README and onboarding; Robert DeLanghe takes Stripe payments, queue consumption, isolated testing and new-user auth and permissions.",
+   "notesUrl": "https://docs.google.com/document/d/1EXfg_BgiNeur7Fcr99nIP3e0VUkQpra6NtDjXZ2l3q0/edit",
+   "recordingUrl": "https://drive.google.com/file/d/1ZwiGMOEBlByQYG2YTDWwUhxxmV4FI5RX/view",
+   "goals": [
+    "goal:cycle-2026-11-30-clax-dev-attention-overload",
+    "goal:cycle-2026-11-30-claxbot-ability-to-pay",
+    "goal:cycle-2026-11-30-feedback-engine-setup"
+   ]
+  }
+ ],
+ "meetingsStatus": {
+  "status": "ok",
+  "note": ""
+ },
+ "links": [
+  {
+   "name": "Clax",
+   "url": "https://clax.tail556f5b.ts.net",
+   "note": "pages and feedback"
+  },
+  {
+   "name": "Basis",
+   "url": "https://basis.tail556f5b.ts.net",
+   "note": "what is open"
+  },
+  {
+   "name": "facto",
+   "url": "https://facto.tail556f5b.ts.net",
+   "note": "the knowledge graph"
+  },
+  {
+   "name": "Changeling",
+   "url": "https://changeling.tail556f5b.ts.net",
+   "note": "diffs"
+  },
+  {
+   "name": "Pathbase",
+   "url": "http://pathbase.localhost",
+   "note": "local sessions, this Mac only"
+  },
+  {
+   "name": "Zulip",
+   "url": "https://empathic.zulipchat.com",
+   "note": "the Empathic chat"
+  },
+  {
+   "name": "GitHub organisation",
+   "url": "https://github.com/empathic",
+   "note": "all Empathic repositories"
+  }
+ ]
+}
