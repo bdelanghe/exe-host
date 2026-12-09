@@ -48,8 +48,8 @@ install -m 0755 facto-db-config.sh /usr/local/sbin/exe-host-facto-db-config
 install -m 0644 systemd/*.service systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now exe-host-backup.timer exe-host-join.timer
-# join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so a newly enabled service is
-# published here too. Idempotent; needs tailscaled up, so a failure is a warning (the join timer publishes it on the next join).
-[ ! -f /etc/exe-host/fleet/enabled ] || sh /opt/exe-host/services.d/fleet.sh || echo "warning: svc:fleet not published (tailscale not up?)"
-[ ! -f /etc/exe-host/emp-hub/enabled ] || sh /opt/exe-host/services.d/emp-hub.sh || echo "warning: svc:emp-hub not published (tailscale not up?)"
+# join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so publish what this pull
+# added, changed or enabled now: every services.d script, each of which checks its own `enabled` file. A no-op off the tailnet (the join timer
+# publishes on the next join). Idempotent; a failure is a warning, join.sh names the scripts that failed.
+/usr/local/sbin/exe-host-join publish || echo "warning: some services were not published (see above; they are retried on the next bootstrap run or the next join)"
 echo "bootstrap done: $(git rev-parse --short HEAD)"

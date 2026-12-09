@@ -13,7 +13,7 @@ Plan: `~/.lobby/ops/decisions/PLAN-2026-11-06-off-phobos-by-nov-12.md`. This rep
 | `bootstrap.sh` | idempotent: docker, tailscale, restic; `docker compose up -d --build`; installs the timers. |
 | `compose.yaml` | the services. One entry each: image (or build dir), loopback port, state under `/srv/state/<name>`. |
 | `services.d/<name>.sh` | publishes one service on the tailnet (`tailscale serve`). Run by `join.sh`. |
-| `join.sh` | joins the tailnet with exe.dev's token; no-op while online; re-runs every 10 min (`exe-host-join.timer`). |
+| `join.sh` | joins the tailnet with exe.dev's token and runs `services.d/`; no-op while online; re-runs every 10 min (`exe-host-join.timer`). `join.sh publish` (end of `bootstrap.sh`) re-runs `services.d/` while online. |
 | `backup.sh` | restic of `/srv/state` to R2, hourly (`exe-host-backup.timer`); `backup.sh restore DIR` for the drill. |
 | `proof/` | the proof service: busybox httpd + a CGI that prints host, UTC time and a hit counter kept in `/srv/state/proof`. |
 
@@ -45,7 +45,7 @@ Each service keeps its tailnet name; the host is one node, so a name is a hostna
 3. **Tailnet name.** Add `services.d/<name>.sh` with a `tailscale serve --bg --http=<tailnet port> http://127.0.0.1:<port>` (or `--https=` for TLS, which needs HTTPS enabled in the tailnet DNS settings). The service is then `http://exe-host:<tailnet port>`.
    If a service must keep its old name (for example `facto-api`) and clients should not change, give it its own node: a second tailnet node needs its own `tailscale` state (a sidecar container or a second VM) with its own `--hostname`. Not proven yet; decide with the facto move (step 2).
 4. **Ship.** PR here, merge, then on the VM `git -C /opt/exe-host pull && sudo /opt/exe-host/bootstrap.sh` (a fleet-run job; sessions cannot reach exe.dev). Then check from the phone with phobos's lid closed.
-5. **Rollback.** Stop the service here (`docker compose stop <name>`, `tailscale serve --http=<port> off`); start the phobos copy again. The phobos copy is stopped, not deleted, until the move is confirmed.
+5. **Rollback.** Stop the service here (`docker compose stop <name>`, `tailscale serve --http=<port> off`); start the phobos copy again. Also remove the service's `services.d/` file or its `enabled` file: every bootstrap and every join re-runs `services.d/`, which would publish it again. The phobos copy is stopped, not deleted, until the move is confirmed.
 
 ## Backups
 
