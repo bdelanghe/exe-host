@@ -52,7 +52,7 @@ Each service keeps its tailnet name; the host is one node, so a name is a hostna
 - Restic repository `s3:https://<account>.r2.cloudflarestorage.com/<bucket>/exe-host`, client-side encrypted (the restic password and the R2 keys live only in 1Password `Fleet/exe-host-r2-backup` and in `/etc/exe-host/backup.env`, mode 0600 root).
 - Hourly snapshots of `/srv/state`; keep 7 daily, 4 weekly, 6 monthly.
 - **Restore drill** (done once, recorded in the report): `sudo exe-host-backup restore /tmp/restore`, compare the proof counter.
-- **Not covered:** Postgres (`backup.sh` excludes `/srv/state/facto-pg`). facto-pg needs `pg_dump`/WAL archiving, not a file copy of a live data directory. That belongs to step 2.
+- **Postgres** is backed up as a logical dump, not as files (`backup.sh` still excludes the live data directory `/srv/state/facto-pg`). While the `facto-pg` container runs, `backup.sh` writes `pg_dump -Fc -Z0 -U facto facto` to `/srv/state/facto-pg-dump/facto.dump` before restic runs, at most once every 24 hours (`EXE_HOST_PG_DUMP_HOURS`; `0` dumps on every run). A failed or empty dump keeps the last good one, the rest is still backed up, and the run exits non-zero so `exe-host-backup.service` shows failed. Restore: `backup.sh restore <dir>`, then `docker exec -i <facto-pg container> pg_restore -U facto -d facto --clean --if-exists < <dir>/srv/state/facto-pg-dump/facto.dump`. **Not run on the VM yet.** The dump needs free disk about the size of the database's data, and one database (`facto`) and user (`facto`) are assumed; roles and other databases are not dumped. No WAL archiving, so up to a day of writes can be lost.
 
 ## Cost
 
