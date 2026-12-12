@@ -8,6 +8,8 @@
 //   - GET <path>, HEAD <path>: the last good payload's screen at that route, never a blank or error page. It always says when it was observed; past
 //     STALE_AFTER seconds (default 900, 15 minutes) it says "Last seen <time>" in a status notice above the content. No payload yet = "Last seen: never".
 //     A stored payload that fails to render serves the notice page (200). An unknown route, or one that resolves to nothing, is a 404 screen.
+//   - GET /sitemap.xml: every screen crawlAll reaches from "/" for the stored payload (just "/" with no payload), as a sitemaps.org <urlset> of absolute https URLs
+//     (BASE_URL, else https://<Host>), application/xml.
 //   - Every response carries X-Content-Type-Options: nosniff and Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'. The page loads no script, font or image.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { empHubProblems } from "./vendor/schema-check.ts";
@@ -32,6 +34,11 @@ export function render(tree: any | null, pathname: string, nowMs: number, staleA
   return renderRoute(tree, pathname, nowMs, staleAfter);
 }
 
+// /sitemap.xml: the same walk the PUT check makes (crawlAll), so the list is whatever the server serves for this payload, never a kept list.
+const xmlEsc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const sitemap = (origin: string, paths: string[]): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `<url><loc>${xmlEsc(origin + p)}</loc></url>\n`).join("")}</urlset>\n`;
+
 async function readCapped(req: Request, max: number): Promise<string | null> {
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > max) return null;
@@ -53,6 +60,12 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
   if (pathname === "/healthz" && req.method === "GET") {
     const t = readTree(c), at = t ? observedOf(t) : null;
     return at ? text(`ok observed ${at} age ${Math.max(0, Math.round((c.now() - Date.parse(at)) / 1000))}s\n`) : text("ok no payload yet\n");
+  }
+  if (pathname === "/sitemap.xml" && req.method === "GET") {
+    const origin = (process.env.BASE_URL ?? `https://${req.headers.get("host") ?? new URL(req.url).host}`).replace(/\/+$/, "");
+    let paths = ["/"];
+    try { paths = crawlAll(readTree(c), c.now(), c.staleAfter); } catch { /* a stored payload that cannot be crawled serves the notice page at "/" only */ }
+    return new Response(sitemap(origin, paths), { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" } });
   }
   if (pathname === "/tree") {
     if (req.method !== "PUT") return text("PUT only\n", 405);
