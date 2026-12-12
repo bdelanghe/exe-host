@@ -6,6 +6,7 @@
 //   - PUT also renders the candidate before storing it: a tree that passes the schema but cannot be rendered is a 422 and the stored tree stays.
 //   - GET /: the last good tree, never a blank or error page. When the tree is missing, or past its own ipsov:staleAfter (or ipso:staleAfter, the label before home's rename; both are read) (else observedAt + STALE_AFTER,
 //     default 900 s), a "last seen <time>" notice sits above the content; a stored tree that fails to render serves the same notice page (200).
+//   - GET /sitemap.xml: the pages this server serves (just "/"), as a sitemaps.org <urlset> of absolute https URLs (BASE_URL, else https://<Host>), application/xml.
 //   - Every response carries Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { html, esc } from "./vendor/render.ts";
@@ -92,6 +93,12 @@ export function page(stored: any | null, nowMs: number, staleAfter: number): str
   return body.replace("<main>", `<main>${notice(msg)}`);
 }
 
+// /sitemap.xml: one <url> per served page, absolute https. The origin is BASE_URL when set, else the Host the request came in on (tailscale serve passes the tailnet name).
+export const PAGES = ["/"];
+const xmlEsc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const sitemap = (origin: string, paths: string[] = PAGES): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `<url><loc>${xmlEsc(origin + p)}</loc></url>\n`).join("")}</urlset>\n`;
+
 async function readCapped(req: Request, max: number): Promise<string | null> {
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > max) return null;
@@ -113,6 +120,10 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
   if (pathname === "/healthz" && req.method === "GET") {
     const t = readTree(c), seen = t ? observedOf(relabel(t, VENDOR_LABEL)) : null;
     return seen ? text(`ok observed ${seen} age ${Math.max(0, Math.round((c.now() - Date.parse(seen)) / 1000))}s\n`) : text("ok no tree yet\n");
+  }
+  if (pathname === "/sitemap.xml" && req.method === "GET") {
+    const origin = (process.env.BASE_URL ?? `https://${req.headers.get("host") ?? new URL(req.url).host}`).replace(/\/+$/, "");
+    return new Response(sitemap(origin), { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP } });
   }
   if (pathname === "/tree") {
     if (req.method !== "PUT") return text("PUT only\n", 405);

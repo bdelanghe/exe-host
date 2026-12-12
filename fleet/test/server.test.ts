@@ -84,6 +84,16 @@ test("GET / serves the stored tree; /healthz says ok with its age, or that there
   expect((await mk(s)(new Request("http://x/nope"))).status).toBe(404);
 });
 
+test("GET /sitemap.xml is a urlset of the served pages, absolute https from the Host, as application/xml", async () => {
+  const r = await mk(fresh())(new Request("http://x/sitemap.xml", { headers: { host: "fleet.example.ts.net" } }));
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toContain("application/xml");
+  const body = await r.text();
+  expect(body).toStartWith(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`);
+  expect(body).toContain("<url><loc>https://fleet.example.ts.net/</loc></url>");
+  expect(body.match(/<loc>/g)).toHaveLength(1);
+});
+
 test("the vendored files are the ones vendor/VENDORED names (re-vendor with fleet/vendor.sh)", () => {
   const rows = readFileSync(join(here, "../vendor/VENDORED"), "utf8").trim().split("\n").slice(1).map((l) => l.split(" "));
   expect(rows.length).toBe(4);
