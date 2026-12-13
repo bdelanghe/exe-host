@@ -44,7 +44,7 @@ Each service keeps its tailnet name; the host is one node, so a name is a hostna
 2. **Setup script.** `bootstrap.sh` is the setup script; it is idempotent, so add any package or unit the service needs there. `setup.sh` only changes if the first-boot hand-off changes.
 3. **Tailnet name.** Add `services.d/<name>.sh` with a `tailscale serve --bg --http=<tailnet port> http://127.0.0.1:<port>` (or `--https=` for TLS, which needs HTTPS enabled in the tailnet DNS settings). The service is then `http://exe-host:<tailnet port>`.
    If a service must keep its old name (for example `facto-api`) and clients should not change, give it its own node: a second tailnet node needs its own `tailscale` state (a sidecar container or a second VM) with its own `--hostname`. Not proven yet; decide with the facto move (step 2).
-4. **Ship.** PR here, merge, then on the VM `git -C /opt/exe-host pull && sudo /opt/exe-host/bootstrap.sh` (a fleet-run job; sessions cannot reach exe.dev). Then check from the phone with phobos's lid closed.
+4. **Ship.** PR here, merge. Within 10 minutes `exe-host-update.timer` (`update.sh`, installed as `/usr/local/sbin/exe-host-update`) fetches origin main, fast-forwards `/opt/exe-host` and runs `bootstrap.sh`; a failed bootstrap is retried every round until one succeeds (`/var/lib/exe-host/deployed` holds the last commit bootstrapped). It refuses, changing nothing, when the checkout has diverged from main or has tracked edits. See it with `journalctl -u exe-host-update`; `sudo exe-host-update --dry` says what it would do. Merging to main is the deploy. Then check from the phone with phobos's lid closed. (Before this timer, the VM ran 677f02f from 12-03 until a hand pull: #14 and #16 merged but never shipped, and every fleet push got 422.)
 5. **Rollback.** Stop the service here (`docker compose stop <name>`, `tailscale serve --http=<port> off`); start the phobos copy again. Also remove the service's `services.d/` file or its `enabled` file: every bootstrap and every join re-runs `services.d/`, which would publish it again. The phobos copy is stopped, not deleted, until the move is confirmed.
 
 ## Backups
@@ -62,7 +62,7 @@ Each service keeps its tailnet name; the host is one node, so a name is a hostna
 
 ## Not proven yet
 
-- exe.dev's CLI verbs for `integrations` and `new` were written from the published docs and have not been run by an agent (sessions cannot reach exe.dev). The first fleet-run job is the test; its output is recorded in the report.
+- exe.dev's CLI verbs for `integrations` and `new` were written from the published docs and have not been run by an agent yet. Sessions on phobos can reach exe.dev: on 2026-12-13, `ssh exe.dev ls` listed the VMs, and `ssh exe-host.exe.xyz` with `sudo -n` ran as root. A dry-by-default script in fleet-decisions can do what used to need a hand-run fleet-run job.
 - Image is built on the VM from this repo, not pulled from a registry. A GitHub Actions build to ghcr with a pinned digest is the next improvement.
 
 ## chitin (svc:chitin): router, notify-sink, chitin-approve (plan step 3)

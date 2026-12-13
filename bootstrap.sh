@@ -1,6 +1,6 @@
 #!/bin/sh
 # Idempotent. Installs docker, tailscale, restic; starts compose services; installs the backup and tailnet timers.
-# Run by setup.sh at first boot; re-run by hand (`sudo /opt/exe-host/bootstrap.sh`) after `git -C /opt/exe-host pull`.
+# Run by setup.sh at first boot; after that by exe-host-update.timer (update.sh) whenever origin main moves.
 set -eu
 cd /opt/exe-host
 
@@ -43,11 +43,12 @@ docker compose up -d --build
 
 install -m 0755 backup.sh /usr/local/sbin/exe-host-backup
 install -m 0755 join.sh /usr/local/sbin/exe-host-join
+install -m 0755 update.sh /usr/local/sbin/exe-host-update
 install -m 0755 facto-config.sh /usr/local/sbin/exe-host-facto-config
 install -m 0755 facto-db-config.sh /usr/local/sbin/exe-host-facto-db-config
 install -m 0644 systemd/*.service systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now exe-host-backup.timer exe-host-join.timer
+systemctl enable --now exe-host-backup.timer exe-host-join.timer exe-host-update.timer
 # join.sh publishes services.d/*.sh only when it has to (re)join the tailnet, and exits early while the node is online, so publish what this pull
 # added, changed or enabled now: every services.d script, each of which checks its own `enabled` file. A no-op off the tailnet (the join timer
 # publishes on the next join). Idempotent; a failure is a warning, join.sh names the scripts that failed.
