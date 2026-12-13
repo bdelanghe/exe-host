@@ -446,6 +446,22 @@ test("PUT /tree refuses a payload whose status contradicts its reasons or blocke
   expect(await r.text()).toContain("blockedBy");
 });
 
+test("GET /sitemap.xml lists every screen the crawl reaches, absolute https from the Host, as application/xml; no payload lists just /", async () => {
+  const state = fresh();
+  const get = (now = at(60)) => mk(state, { now })(new Request("http://x/sitemap.xml", { headers: { host: "hub.example.ts.net" } }));
+  const none = await get();
+  expect(none.headers.get("content-type")).toContain("application/xml");
+  expect(await none.text()).toBe(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>https://hub.example.ts.net/</loc></url>\n</urlset>\n`);
+  expect(await (await mk(state)(put(goldenRaw))).text()).toBe("stored\n");
+  const r = await get();
+  expect(r.status).toBe(200);
+  const body = await r.text();
+  expect(body).toContain("<urlset");
+  const locs = [...body.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+  expect(locs).toEqual(crawlAll(golden, at(60), 900).map((p) => `https://hub.example.ts.net${p}`));
+  expect(locs.length).toBeGreaterThan(1);
+});
+
 test("/healthz says ok with the payload's age, or that there is none", async () => {
   const state = fresh();
   expect(await (await mk(state)(new Request("http://x/healthz"))).text()).toBe("ok no payload yet\n");
