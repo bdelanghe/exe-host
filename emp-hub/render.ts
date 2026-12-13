@@ -154,7 +154,7 @@ function buildModel(t: any) {
   // The hub owner: the most frequently named single person across this cycle's goals' owner strings, split on commas (exactly that, nothing cleverer:
   // the collector should send an explicit `owner` field later instead of this being inferred from free-text owner strings). A tie keeps whichever name
   // was first seen, in priority order. No cycle goals = no derivable owner = section (b) of Home is empty. Matching is against the exact trimmed
-  // token, not a substring: "Alex Kesling" must not match "Robert DeLanghe or Alex Kesling"'s other half by accident, but it must match its own token.
+  // token, not a substring: "Quinn Example" must not match "Zoe Sample or Quinn Example"'s other half by accident, but it must match its own token.
   const ownerTokens = (owner: unknown): string[] => String(owner ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const ownerCounts = new Map<string, number>();
   for (const g of cycle) for (const tok of ownerTokens(g.owner)) ownerCounts.set(tok, (ownerCounts.get(tok) ?? 0) + 1);

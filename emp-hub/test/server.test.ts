@@ -240,11 +240,11 @@ test("parseRoute recognises exactly the five documented shapes", () => {
 });
 
 test("a goal screen: Do next is the Next text, the document is the first door, then the meeting's notes door, then Back and Home", () => {
-  const slug = "cycle-2026-11-30-claxbot-ability-to-pay";
+  const slug = "cycle-2026-11-30-widget-export-csv";
   const h = renderRoute(golden, `/goal/${slug}`, at(60), 900).html;
   const order = [...h.matchAll(/<li class="thing">[\s\S]*?<b>([^<]+)<\/b>/g)].map((m) => m[1]);
   expect(order[0]).toBe("Do next");
-  expect(h).toContain("Scope first: read clax docs");
+  expect(h).toContain("Scope first: read the widget docs");
   expect(h).toContain("Planning topic for");
   expect(h).toContain(`href="/cycle"`); // back goes to This cycle
   expect(h).toContain(`href="/"`); // Home
@@ -269,15 +269,15 @@ test("a goal's text dated later than the page's git reads says the record's cloc
 test("a cycle goal is matched to the hub owner by an exact comma-split token, not a substring", () => {
   const g = JSON.parse(goldenRaw);
   g.goals.items = [
-    { id: "goal:a", name: "A", status: "open", account: "work", owner: "Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 1 },
-    { id: "goal:b", name: "B", status: "open", account: "work", owner: "Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 2 },
-    // this owner string contains "Alex Kesling" as a substring of a longer phrase, not as its own comma-split token: must not match
-    { id: "goal:c", name: "C", status: "open", account: "work", owner: "Not Alex Kesling At All", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 3 },
+    { id: "goal:a", name: "A", status: "open", account: "work", owner: "Quinn Example", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 1 },
+    { id: "goal:b", name: "B", status: "open", account: "work", owner: "Quinn Example", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 2 },
+    // this owner string contains "Quinn Example" as a substring of a longer phrase, not as its own comma-split token: must not match
+    { id: "goal:c", name: "C", status: "open", account: "work", owner: "Not Quinn Example At All", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 3 },
     // this owner string has the real token alongside another, comma-separated: must match
-    { id: "goal:d", name: "D", status: "open", account: "work", owner: "Robert DeLanghe, Alex Kesling", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 4 },
+    { id: "goal:d", name: "D", status: "open", account: "work", owner: "Zoe Sample, Quinn Example", next: "x", doc: null, observedAt: OBSERVED, repo: null, why: ["cycle"], priority: 4 },
   ];
   const h = renderRoute(g, "/", at(60), 900).html;
-  // hub owner derives to "Alex Kesling" (3 occurrences: a, b, d); A, B and D are on Home; C is not
+  // hub owner derives to "Quinn Example" (3 occurrences: a, b, d); A, B and D are on Home; C is not
   const order = [...h.matchAll(/<li class="thing">[\s\S]*?<b>([^<]+)<\/b>/g)].map((m) => m[1]);
   expect(order).toContain("A");
   expect(order).toContain("B");
@@ -287,8 +287,8 @@ test("a cycle goal is matched to the hub owner by an exact comma-split token, no
 
 test("a goal with a related meeting that has notes gets a door straight to the external notes URL; no /meeting screen exists", () => {
   const g = JSON.parse(goldenRaw);
-  const slug = "cycle-2026-11-30-claxbot-ability-to-pay";
-  const goalId = "goal:cycle-2026-11-30-claxbot-ability-to-pay"; // a cycle goal in the golden, so it has a screen
+  const slug = "cycle-2026-11-30-widget-export-csv";
+  const goalId = "goal:cycle-2026-11-30-widget-export-csv"; // a cycle goal in the golden, so it has a screen
   g.meetings = [{ id: "meeting:x", name: "Standup", startTime: OBSERVED, summary: "s", notesUrl: "https://docs.example.test/notes", recordingUrl: null, goals: [goalId] }];
   const h = renderRoute(g, `/goal/${slug}`, at(60), 900).html;
   expect(h).toContain(`<a href="https://docs.example.test/notes">`);
@@ -400,7 +400,7 @@ test("the PUT render check (crawlAll) completes quickly, including at a schema-l
     health: { branches: 1, extraBranches: [], extraBranchCount: 0, worktrees: 1, stashes: 0, dirty: 0, onBranch: "wip/bdelanghe", wipAhead: 0, wipBehind: 0, wipPushed: true, ok: i % 2 === 0 },
   }));
   big.goals.items = Array.from({ length: 500 }, (_, i) => ({
-    id: `goal:g${i}`, name: `Goal ${i}`, status: i % 5 === 0 ? "blocked" : "open", account: "work", owner: i % 2 ? "Robert DeLanghe" : "Alex Kesling",
+    id: `goal:g${i}`, name: `Goal ${i}`, status: i % 5 === 0 ? "blocked" : "open", account: "work", owner: i % 2 ? "Zoe Sample" : "Quinn Example",
     next: `do thing ${i}`, doc: null, observedAt: OBSERVED, repo: null, priority: i, why: i % 2 ? ["cycle"] : [],
   }));
   const t1 = performance.now();
