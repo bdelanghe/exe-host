@@ -62,7 +62,7 @@ Each service keeps its tailnet name; the host is one node, so a name is a hostna
 
 ## Not proven yet
 
-- exe.dev's CLI verbs for `integrations` and `new` were written from the published docs and have not been run by an agent (sessions cannot reach exe.dev). The first fleet-run job is the test; its output is recorded in the report.
+- exe.dev's CLI verbs for `integrations` and `new` were written from the published docs and have not been run by an agent yet. Sessions on phobos can reach exe.dev: on 2026-12-13, `ssh exe.dev ls` listed the VMs, and `ssh exe-host.exe.xyz` with `sudo -n` ran as root. A dry-by-default script in fleet-decisions can do what used to need a hand-run fleet-run job.
 - Image is built on the VM from this repo, not pulled from a registry. A GitHub Actions build to ghcr with a pinned digest is the next improvement.
 
 ## chitin (svc:chitin): router, notify-sink, chitin-approve (plan step 3)
