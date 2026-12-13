@@ -1,6 +1,6 @@
 #!/bin/sh
 # Write the facto-db upstream config from Neon credentials. Run on the VM as root by a fleet-run job that reads
-# 1Password item 'Neon facto (personal)' and pipes FOUR LINES on stdin (never argv, never a file in the repo):
+# the facto-db upstream item in 1Password and pipes FOUR LINES on stdin (never argv, never a file in the repo):
 #   host (e.g. ep-xxx.us-east-2.aws.neon.tech), dbname, user, password
 # Writes /etc/exe-host/facto-db/{upstream.ini,userlist.txt}, mode 0600, owned by the facto-db system user (uid 10001).
 # Clients use the same user and password against svc:facto-db. Re-run to rotate; then restart the container.
