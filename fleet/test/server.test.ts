@@ -94,6 +94,80 @@ test("GET /sitemap.xml is a urlset of the served pages, absolute https from the 
   expect(body.match(/<loc>/g)).toHaveLength(1);
 });
 
+test("GET /index.jsonld is the stored tree exactly as pushed, as application/ld+json; 404 before the first push", async () => {
+  const s = fresh();
+  expect((await mk(s)(new Request("http://x/index.jsonld"))).status).toBe(404);
+  await mk(s)(put(goldenRaw));
+  const r = await mk(s)(new Request("http://x/index.jsonld"));
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toContain("application/ld+json");
+  expect(await r.text()).toBe(goldenRaw);
+  // the page names it as its alternate
+  expect(await (await mk(s)(new Request("http://x/"))).text()).toContain(`<link rel="alternate" type="application/ld+json" href="index.jsonld">`);
+});
+
+test("WebMCP: the page carries its sections as data and loads /webmcp.js, which registers one read-only tool per section named after its command", async () => {
+  const s = fresh();
+  await mk(s)(put(goldenRaw));
+  const h = await (await mk(s, { now: at(60) })(new Request("http://x/"))).text();
+  expect(h).toContain(`<script src="/webmcp.js"></script>`);
+  const block = h.match(/<script type="application\/json" id="webmcp-data">([^<]*)<\/script>/)![1]!;
+  const data = JSON.parse(block);
+  expect(data.tools.length).toBeGreaterThan(0);
+  expect(data.tools.length).toBe(data.view.sections.length);
+  for (const t of data.tools) expect(t.name).toMatch(/^phobos_page_[A-Za-z0-9_]+$/);
+  // nothing of a line's source record reaches the browser
+  expect(block).not.toContain("prov:wasDerivedFrom");
+  expect(block).not.toContain('"record"');
+  // no inline script: the only executable script is the same-origin file
+  expect([...h.matchAll(/<script(?![^>]*type="application\/json")[^>]*>/g)].map((m) => m[0])).toEqual([`<script src="/webmcp.js">`]);
+  const js = await mk(s)(new Request("http://x/webmcp.js"));
+  expect(js.headers.get("content-type")).toContain("text/javascript");
+  const src = await js.text();
+  expect(src).toContain("modelContext");
+  // run the script against a fake document: it registers every tool, each answers with its section's lines, and a family filter narrows
+  const registered: any[] = [];
+  const doc = { getElementById: (id: string) => (id === "webmcp-data" ? { textContent: block } : null), modelContext: { registerTool: (t: any) => { registered.push(t); } } };
+  new Function("document", src)(doc);
+  expect(registered.map((t) => t.name)).toEqual(data.tools.map((t: any) => t.name));
+  for (const t of registered) {
+    expect(t.annotations.readOnlyHint).toBe(true);
+    const out = t.execute({});
+    expect(out.page).toBe("Fleet");
+    expect(out.lines).toEqual(data.view.sections.find((x: any) => x.command && t.name === x.command.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")).lines);
+  }
+  const withFam = registered.find((t) => t.inputSchema.properties.family);
+  if (withFam) {
+    const all = withFam.execute({});
+    const one = all.families[0].name;
+    expect(withFam.execute({ family: one }).families.map((f: any) => f.name)).toEqual([one]);
+  }
+  // no modelContext: the script does nothing
+  expect(() => new Function("document", src)({ getElementById: () => ({ textContent: block }) })).not.toThrow();
+});
+
+test("GET /events is an event stream: a tree event at once, then one when a PUT stores a tree", async () => {
+  const s = fresh(), h = mk(s), ac = new AbortController();
+  const r = await h(new Request("http://x/events", { signal: ac.signal }));
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toBe("text/event-stream");
+  const reader = r.body!.getReader(), dec = new TextDecoder();
+  const next = async () => dec.decode((await reader.read()).value);
+  expect(await next()).toBe(`event: tree\ndata: {"observedAt":null}\n\n`);
+  expect((await h(put(goldenRaw))).status).toBe(200);
+  expect(await next()).toBe(`event: tree\ndata: {"observedAt":"${OBSERVED}"}\n\n`);
+  // a refused write announces nothing; a reader that goes away is dropped
+  expect((await h(put("{}"))).status).toBe(422);
+  await reader.cancel();
+  const { openStreams } = await import("../server.ts");
+  expect(openStreams()).toBe(0);
+  // a new stream starts from the stored tree
+  const r2 = await h(new Request("http://x/events"));
+  const rd2 = r2.body!.getReader();
+  expect(dec.decode((await rd2.read()).value)).toBe(`event: tree\ndata: {"observedAt":"${OBSERVED}"}\n\n`);
+  await rd2.cancel();
+});
+
 test("the vendored files are the ones vendor/VENDORED names (re-vendor with fleet/vendor.sh)", () => {
   const rows = readFileSync(join(here, "../vendor/VENDORED"), "utf8").trim().split("\n").slice(1).map((l) => l.split(" "));
   expect(rows.length).toBe(4);
@@ -147,9 +221,11 @@ test("every response carries the Content-Security-Policy; a refused write logs t
   const s = fresh(), lines: string[] = [], orig = console.log;
   console.log = (x: string) => { lines.push(String(x)); };
   try {
-    for (const req of [new Request("http://x/"), new Request("http://x/healthz"), new Request("http://x/nope"), put(goldenRaw)]) {
+    for (const req of [new Request("http://x/healthz"), new Request("http://x/nope"), put(goldenRaw), new Request("http://x/index.jsonld"), new Request("http://x/webmcp.js")]) {
       expect((await mk(s)(req)).headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'");
     }
+    // the page alone may load a script, and only its own (/webmcp.js)
+    expect((await mk(s)(new Request("http://x/"))).headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; script-src 'self'");
     const r = await mk(s)(put(goldenRaw, "evil\u0007" + "x".repeat(200)));
     expect(r.status).toBe(403);
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
