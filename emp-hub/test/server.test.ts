@@ -22,7 +22,7 @@ const OBSERVED = golden.observedAt as string; // 2026-11-30T20:00:00.000Z
 const at = (s: number) => Date.parse(OBSERVED) + s * 1000;
 const fresh = () => mkdtempSync(join(tmpdir(), "emp-hub-state-"));
 const mk = (state: string, o: { owner?: string; now?: number; max?: number } = {}) =>
-  handler({ ...config({ STATE: state, OWNER_LOGIN: o.owner ?? "owner@github", MAX_BYTES: String(o.max ?? 2097152) }, () => o.now ?? at(60)) });
+  handler({ ...config({ CYCLE_LIVE: "1", STATE: state, OWNER_LOGIN: o.owner ?? "owner@github", MAX_BYTES: String(o.max ?? 2097152) }, () => o.now ?? at(60)) });
 const put = (body: string, login: string | null = "owner@github") => new Request("http://x/tree", { method: "PUT", body, headers: login ? { "tailscale-user-login": login } : {} });
 const count = (h: string, re: RegExp) => (h.match(re) ?? []).length;
 
@@ -687,4 +687,63 @@ test("an ok pulse whose since is null says no 'since' clause, on Home and on its
     expect(h, p).not.toContain("since unknown");
   }
   expect(renderRoute(g, "/", at(60), 900).html).toContain(`<a href="/pulse">Pulse</a>: 1 GitHub event.`);
+});
+
+// ---- the cycle's own name: cycle.<tailnet> serves the cycle list at "/", every other name redirects /cycle there
+const getAs = (host: string, path: string) => new Request(`http://127.0.0.1${path}`, { headers: { host } });
+test("cycle.<tailnet> serves the cycle list at / and /N; the old /cycle spellings and /goal still work there", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const h = mk(s), cyc = await (await h(getAs("cycle.example.ts.net", "/cycle"))).text();
+  const root = await h(getAs("cycle.example.ts.net", "/"));
+  expect(root.status).toBe(200);
+  expect(await root.text()).toBe(cyc);
+  expect((await h(getAs("cycle.example.ts.net", "/cycle"))).status).toBe(200);
+  expect((await h(getAs("cycle.example.ts.net", "/1"))).status).toBe(404);
+  expect((await h(getAs("cycle.example.ts.net", "/nope"))).status).toBe(404);
+});
+test("repos.<tailnet> serves the hub; once REPOS_LIVE=1 the old emp-hub name redirects pages there but never /tree or /healthz", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const h = handler({ ...config({ CYCLE_LIVE: "1", REPOS_LIVE: "1", STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect((await h(getAs("repos.example.ts.net", "/"))).status).toBe(200);
+  const r = await h(getAs("emp-hub.example.ts.net", "/more"));
+  expect(r.status).toBe(302);
+  expect(r.headers.get("location")).toBe("https://repos.example.ts.net/more");
+  expect((await h(getAs("emp-hub.example.ts.net", "/cycle"))).headers.get("location")).toBe("https://cycle.example.ts.net/");
+  expect((await h(getAs("emp-hub.example.ts.net", "/healthz"))).status).toBe(200);
+  const p = new Request("http://x/tree", { method: "PUT", body: goldenRaw, headers: { host: "emp-hub.example.ts.net", "tailscale-user-login": "owner@github" } });
+  expect((await h(p)).status).toBe(200);
+  const off = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect((await off(getAs("emp-hub.example.ts.net", "/"))).status).toBe(200);
+});
+test("desk model: every page names the other live hosts in an Also line, never itself, and nothing before they are live", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const both = handler({ ...config({ CYCLE_LIVE: "1", REPOS_LIVE: "1", STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  const onRepos = await (await both(getAs("repos.example.ts.net", "/"))).text();
+  expect(onRepos).toContain(`Also: <a href="https://cycle.example.ts.net/">cycle.example.ts.net</a>`);
+  expect(onRepos).not.toContain("https://repos.example.ts.net/");
+  const onCycle = await (await both(getAs("cycle.example.ts.net", "/"))).text();
+  expect(onCycle).toContain(`href="https://repos.example.ts.net/"`);
+  expect(onCycle).not.toContain(`href="https://cycle.example.ts.net/"`);
+  const off = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect(await (await off(getAs("emp-hub.example.ts.net", "/"))).text()).not.toContain("Also:");
+  expect(await (await both(getAs("127.0.0.1:7492", "/"))).text()).not.toContain("Also:");
+});
+test("before svc:cycle is live (CYCLE_LIVE unset) /cycle on another name is served, not redirected", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const h = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect((await h(getAs("emp-hub.example.ts.net", "/cycle"))).status).toBe(200);
+});
+test("on any other name /cycle and /cycle/N are a 302 to the cycle name; a loopback host serves as before; PUT /tree is not redirected", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const h = mk(s);
+  for (const [host, path, to] of [["emp-hub.example.ts.net", "/cycle", "https://cycle.example.ts.net/"], ["repos.example.ts.net", "/cycle/2", "https://cycle.example.ts.net/2"]] as const) {
+    const r = await h(getAs(host, path));
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe(to);
+  }
+  expect((await h(getAs("127.0.0.1:7492", "/cycle"))).status).toBe(200);
+  expect((await h(getAs("localhost", "/cycle"))).status).toBe(200);
+  expect((await h(getAs("emp-hub.example.ts.net", "/"))).status).toBe(200);
+  const p = new Request("http://x/tree", { method: "PUT", body: goldenRaw, headers: { host: "emp-hub.example.ts.net", "tailscale-user-login": "owner@github" } });
+  expect((await h(p)).status).toBe(200);
 });

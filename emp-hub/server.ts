@@ -15,10 +15,14 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { empHubProblems } from "./vendor/schema-check.ts";
 import { crawlAll, renderRoute } from "./render.ts";
 
-export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number };
+export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number; cycleLive: boolean; reposLive: boolean };
 export const config = (env: Record<string, string | undefined> = process.env, now = () => Date.now()): Config => ({
   state: env.STATE ?? "/state", owner: env.OWNER_LOGIN ?? "", staleAfter: Number(env.STALE_AFTER ?? 900), maxBytes: Number(env.MAX_BYTES ?? 2 * 1024 * 1024),
   schema: JSON.parse(readFileSync(new URL("./vendor/emp-hub.schema.json", import.meta.url), "utf8")), now,
+  // CYCLE_LIVE=1 once svc:cycle answers: only then does /cycle on another name redirect (before that it would send Bobby to a name that does not resolve)
+  cycleLive: env.CYCLE_LIVE === "1",
+  // REPOS_LIVE=1 once svc:repos answers: only then does every page on the old emp-hub name redirect to repos.<tailnet>
+  reposLive: env.REPOS_LIVE === "1",
 });
 
 const treePath = (c: Config) => `${c.state}/tree.json`;
@@ -55,8 +59,49 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
+// The cycle pages have their own tailnet name (Bobby 2026-12-20: "move cycle to its own domain"): svc:cycle serves this same process, and the first label of the Host
+// header says which name was asked. On cycle.<tailnet>, "/" and "/N" are the cycle list and its pages (the rendered "/cycle" and "/cycle/N" still work, as does
+// "/goal/<slug>"); on any other name, "/cycle..." is a 302 to the cycle name. A host with no recognised label (a loopback test, an unknown name) serves as before.
+// 302, not 301: a browser keeps no memory of a name Bobby may still change.
+const CYCLE_LABEL = "cycle", REPOS_LABEL = "repos", OLD_LABEL = "emp-hub";
+const labelOf = (host: string | null): { label: string; rest: string } | null => {
+  const m = /^([a-z][a-z0-9-]*)\.([a-z0-9.-]+?)(?::\d+)?$/i.exec(host ?? ""); // a dotted IP (loopback) has no label
+  return m ? { label: m[1].toLowerCase(), rest: m[2] } : null;
+};
+export const hostRoute = (host: string | null, pathname: string, live: { cycle: boolean; repos?: boolean }): { rewrite?: string; redirect?: string } => {
+  const h = labelOf(host);
+  if (!h) return {};
+  if (h.label === CYCLE_LABEL) {
+    if (pathname === "/") return { rewrite: "/cycle" };
+    if (/^\/[0-9]+$/.test(pathname)) return { rewrite: `/cycle${pathname}` };
+    return {};
+  }
+  const m = /^\/cycle(\/[0-9]+)?$/.exec(pathname);
+  if (m && live.cycle) return { redirect: `https://${CYCLE_LABEL}.${h.rest}${m[1] ?? "/"}` };
+  // The repositories page is named repos.<tailnet> (Bobby 2026-12-20); the old name stays and redirects every page there. /tree (phobos's PUT) and /healthz are
+  // not pages and are never redirected (the handler answers them before this runs for writes; /healthz is exempt here).
+  if (h.label === OLD_LABEL && live.repos && pathname !== "/healthz") return { redirect: `https://${REPOS_LABEL}.${h.rest}${pathname}` };
+  return {};
+};
+
+// The desk model (desk.bounded.tools, bounded-systems/desk src/render.js `elsewhere`): one question per host, and every page says where the other hosts are, in a muted
+// "Also:" line. Only the live sibling names are listed (a link to a name that does not resolve yet is a dead door), and never the host being served.
+export const withAlso = (html: string, host: string | null, c: { cycleLive: boolean; reposLive: boolean }): string => {
+  const h = labelOf(host);
+  if (!h) return html;
+  const sib: [string, string, string][] = [];
+  if (c.reposLive && h.label !== REPOS_LABEL) sib.push([REPOS_LABEL, "the repositories and what needs action", "repos"]);
+  if (c.cycleLive && h.label !== CYCLE_LABEL) sib.push([CYCLE_LABEL, "this cycle's goals", "cycle"]);
+  if (!sib.length) return html;
+  const line = `<div class="screen" style="min-height:0;padding-top:0"><p class="lede">Also: ${sib.map(([l, what]) => `<a href="https://${l}.${h.rest}/">${l}.${h.rest}</a> &mdash; ${what}`).join("; ")}.</p></div>`;
+  return html.includes("</body>") ? html.replace("</body>", `${line}</body>`) : html;
+};
+
 export const handler = (c: Config) => async (req: Request): Promise<Response> => {
-  const { pathname } = new URL(req.url);
+  let { pathname } = new URL(req.url);
+  const hr = req.method === "GET" || req.method === "HEAD" ? hostRoute(req.headers.get("host"), pathname, { cycle: c.cycleLive, repos: c.reposLive }) : {};
+  if (hr.redirect) return new Response(null, { status: 302, headers: { location: hr.redirect, "cache-control": "no-store" } });
+  if (hr.rewrite) pathname = hr.rewrite;
   if (pathname === "/healthz" && req.method === "GET") {
     const t = readTree(c), at = t ? observedOf(t) : null;
     return at ? text(`ok observed ${at} age ${Math.max(0, Math.round((c.now() - Date.parse(at)) / 1000))}s\n`) : text("ok no payload yet\n");
@@ -85,7 +130,8 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     return text("stored\n");
   }
   if (req.method === "GET" || req.method === "HEAD") {
-    const { status, html } = render(readTree(c), pathname, c.now(), c.staleAfter);
+    const r = render(readTree(c), pathname, c.now(), c.staleAfter);
+    const status = r.status, html = withAlso(r.html, req.headers.get("host"), c);
     const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" };
     // HEAD answers like GET, without the body (content-length says how long the body would be)
     return req.method === "HEAD" ? new Response(null, { status, headers: { ...headers, "content-length": String(Buffer.byteLength(html)) } }) : new Response(html, { status, headers });
