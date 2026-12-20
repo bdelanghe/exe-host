@@ -715,6 +715,19 @@ test("repos.<tailnet> serves the hub; once REPOS_LIVE=1 the old emp-hub name red
   const off = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
   expect((await off(getAs("emp-hub.example.ts.net", "/"))).status).toBe(200);
 });
+test("desk model: every page names the other live hosts in an Also line, never itself, and nothing before they are live", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const both = handler({ ...config({ CYCLE_LIVE: "1", REPOS_LIVE: "1", STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  const onRepos = await (await both(getAs("repos.example.ts.net", "/"))).text();
+  expect(onRepos).toContain(`Also: <a href="https://cycle.example.ts.net/">cycle.example.ts.net</a>`);
+  expect(onRepos).not.toContain("https://repos.example.ts.net/");
+  const onCycle = await (await both(getAs("cycle.example.ts.net", "/"))).text();
+  expect(onCycle).toContain(`href="https://repos.example.ts.net/"`);
+  expect(onCycle).not.toContain(`href="https://cycle.example.ts.net/"`);
+  const off = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect(await (await off(getAs("emp-hub.example.ts.net", "/"))).text()).not.toContain("Also:");
+  expect(await (await both(getAs("127.0.0.1:7492", "/"))).text()).not.toContain("Also:");
+});
 test("before svc:cycle is live (CYCLE_LIVE unset) /cycle on another name is served, not redirected", async () => {
   const s = fresh(); await mk(s)(put(goldenRaw));
   const h = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });

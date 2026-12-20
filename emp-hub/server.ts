@@ -84,6 +84,19 @@ export const hostRoute = (host: string | null, pathname: string, live: { cycle: 
   return {};
 };
 
+// The desk model (desk.bounded.tools, bounded-systems/desk src/render.js `elsewhere`): one question per host, and every page says where the other hosts are, in a muted
+// "Also:" line. Only the live sibling names are listed (a link to a name that does not resolve yet is a dead door), and never the host being served.
+export const withAlso = (html: string, host: string | null, c: { cycleLive: boolean; reposLive: boolean }): string => {
+  const h = labelOf(host);
+  if (!h) return html;
+  const sib: [string, string, string][] = [];
+  if (c.reposLive && h.label !== REPOS_LABEL) sib.push([REPOS_LABEL, "the repositories and what needs action", "repos"]);
+  if (c.cycleLive && h.label !== CYCLE_LABEL) sib.push([CYCLE_LABEL, "this cycle's goals", "cycle"]);
+  if (!sib.length) return html;
+  const line = `<div class="screen" style="min-height:0;padding-top:0"><p class="lede">Also: ${sib.map(([l, what]) => `<a href="https://${l}.${h.rest}/">${l}.${h.rest}</a> &mdash; ${what}`).join("; ")}.</p></div>`;
+  return html.includes("</body>") ? html.replace("</body>", `${line}</body>`) : html;
+};
+
 export const handler = (c: Config) => async (req: Request): Promise<Response> => {
   let { pathname } = new URL(req.url);
   const hr = req.method === "GET" || req.method === "HEAD" ? hostRoute(req.headers.get("host"), pathname, { cycle: c.cycleLive, repos: c.reposLive }) : {};
@@ -117,7 +130,8 @@ export const handler = (c: Config) => async (req: Request): Promise<Response> =>
     return text("stored\n");
   }
   if (req.method === "GET" || req.method === "HEAD") {
-    const { status, html } = render(readTree(c), pathname, c.now(), c.staleAfter);
+    const r = render(readTree(c), pathname, c.now(), c.staleAfter);
+    const status = r.status, html = withAlso(r.html, req.headers.get("host"), c);
     const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" };
     // HEAD answers like GET, without the body (content-length says how long the body would be)
     return req.method === "HEAD" ? new Response(null, { status, headers: { ...headers, "content-length": String(Buffer.byteLength(html)) } }) : new Response(html, { status, headers });
