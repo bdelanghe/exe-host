@@ -701,6 +701,20 @@ test("cycle.<tailnet> serves the cycle list at / and /N; the old /cycle spelling
   expect((await h(getAs("cycle.example.ts.net", "/1"))).status).toBe(404);
   expect((await h(getAs("cycle.example.ts.net", "/nope"))).status).toBe(404);
 });
+test("repos.<tailnet> serves the hub; once REPOS_LIVE=1 the old emp-hub name redirects pages there but never /tree or /healthz", async () => {
+  const s = fresh(); await mk(s)(put(goldenRaw));
+  const h = handler({ ...config({ CYCLE_LIVE: "1", REPOS_LIVE: "1", STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect((await h(getAs("repos.example.ts.net", "/"))).status).toBe(200);
+  const r = await h(getAs("emp-hub.example.ts.net", "/more"));
+  expect(r.status).toBe(302);
+  expect(r.headers.get("location")).toBe("https://repos.example.ts.net/more");
+  expect((await h(getAs("emp-hub.example.ts.net", "/cycle"))).headers.get("location")).toBe("https://cycle.example.ts.net/");
+  expect((await h(getAs("emp-hub.example.ts.net", "/healthz"))).status).toBe(200);
+  const p = new Request("http://x/tree", { method: "PUT", body: goldenRaw, headers: { host: "emp-hub.example.ts.net", "tailscale-user-login": "owner@github" } });
+  expect((await h(p)).status).toBe(200);
+  const off = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });
+  expect((await off(getAs("emp-hub.example.ts.net", "/"))).status).toBe(200);
+});
 test("before svc:cycle is live (CYCLE_LIVE unset) /cycle on another name is served, not redirected", async () => {
   const s = fresh(); await mk(s)(put(goldenRaw));
   const h = handler({ ...config({ STATE: s, OWNER_LOGIN: "owner@github" }, () => at(60)) });

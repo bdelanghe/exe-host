@@ -15,12 +15,14 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { empHubProblems } from "./vendor/schema-check.ts";
 import { crawlAll, renderRoute } from "./render.ts";
 
-export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number; cycleLive: boolean };
+export type Config = { state: string; owner: string; staleAfter: number; maxBytes: number; schema: unknown; now: () => number; cycleLive: boolean; reposLive: boolean };
 export const config = (env: Record<string, string | undefined> = process.env, now = () => Date.now()): Config => ({
   state: env.STATE ?? "/state", owner: env.OWNER_LOGIN ?? "", staleAfter: Number(env.STALE_AFTER ?? 900), maxBytes: Number(env.MAX_BYTES ?? 2 * 1024 * 1024),
   schema: JSON.parse(readFileSync(new URL("./vendor/emp-hub.schema.json", import.meta.url), "utf8")), now,
   // CYCLE_LIVE=1 once svc:cycle answers: only then does /cycle on another name redirect (before that it would send Bobby to a name that does not resolve)
   cycleLive: env.CYCLE_LIVE === "1",
+  // REPOS_LIVE=1 once svc:repos answers: only then does every page on the old emp-hub name redirect to repos.<tailnet>
+  reposLive: env.REPOS_LIVE === "1",
 });
 
 const treePath = (c: Config) => `${c.state}/tree.json`;
@@ -61,12 +63,12 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
 // header says which name was asked. On cycle.<tailnet>, "/" and "/N" are the cycle list and its pages (the rendered "/cycle" and "/cycle/N" still work, as does
 // "/goal/<slug>"); on any other name, "/cycle..." is a 302 to the cycle name. A host with no recognised label (a loopback test, an unknown name) serves as before.
 // 302, not 301: a browser keeps no memory of a name Bobby may still change.
-const CYCLE_LABEL = "cycle";
+const CYCLE_LABEL = "cycle", REPOS_LABEL = "repos", OLD_LABEL = "emp-hub";
 const labelOf = (host: string | null): { label: string; rest: string } | null => {
   const m = /^([a-z][a-z0-9-]*)\.([a-z0-9.-]+?)(?::\d+)?$/i.exec(host ?? ""); // a dotted IP (loopback) has no label
   return m ? { label: m[1].toLowerCase(), rest: m[2] } : null;
 };
-export const hostRoute = (host: string | null, pathname: string, live: { cycle: boolean }): { rewrite?: string; redirect?: string } => {
+export const hostRoute = (host: string | null, pathname: string, live: { cycle: boolean; repos?: boolean }): { rewrite?: string; redirect?: string } => {
   const h = labelOf(host);
   if (!h) return {};
   if (h.label === CYCLE_LABEL) {
@@ -75,12 +77,16 @@ export const hostRoute = (host: string | null, pathname: string, live: { cycle: 
     return {};
   }
   const m = /^\/cycle(\/[0-9]+)?$/.exec(pathname);
-  return m && live.cycle ? { redirect: `https://${CYCLE_LABEL}.${h.rest}${m[1] ?? "/"}` } : {};
+  if (m && live.cycle) return { redirect: `https://${CYCLE_LABEL}.${h.rest}${m[1] ?? "/"}` };
+  // The repositories page is named repos.<tailnet> (Bobby 2026-12-20); the old name stays and redirects every page there. /tree (phobos's PUT) and /healthz are
+  // not pages and are never redirected (the handler answers them before this runs for writes; /healthz is exempt here).
+  if (h.label === OLD_LABEL && live.repos && pathname !== "/healthz") return { redirect: `https://${REPOS_LABEL}.${h.rest}${pathname}` };
+  return {};
 };
 
 export const handler = (c: Config) => async (req: Request): Promise<Response> => {
   let { pathname } = new URL(req.url);
-  const hr = req.method === "GET" || req.method === "HEAD" ? hostRoute(req.headers.get("host"), pathname, { cycle: c.cycleLive }) : {};
+  const hr = req.method === "GET" || req.method === "HEAD" ? hostRoute(req.headers.get("host"), pathname, { cycle: c.cycleLive, repos: c.reposLive }) : {};
   if (hr.redirect) return new Response(null, { status: 302, headers: { location: hr.redirect, "cache-control": "no-store" } });
   if (hr.rewrite) pathname = hr.rewrite;
   if (pathname === "/healthz" && req.method === "GET") {
