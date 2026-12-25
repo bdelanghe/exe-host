@@ -57,7 +57,7 @@ services:
     command: ["bun", "/app/src/cli.ts", "notify-sink", "--as", "notify-sink"]
 
   # chitin-approve shells out to `chitin webauthn ...` and `tailscale whois`, so it runs in the bun image beside them.
-  # --host is the passkey relying party. Today bobby's passkey is bound to basis.tail556f5b.ts.net (seats.d/bobby.json):
+  # --host is the passkey relying party. Today bobby's passkey is bound to basis.<tailnet> (seats.d/bobby.json):
   # this approve only works for real once that host's /approve routes here or bobby re-registers on chitin.<tailnet>.
   approve:
     <<: *chitin
