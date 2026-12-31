@@ -1,0 +1,18 @@
+# The shared checks (bounded-systems/.github, repo-standard.yml), run on every
+# pull request. The test lane runs the page hosts' tests and the script tests.
+name: standard
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  standard:
+    uses: bounded-systems/.github/.github/workflows/repo-standard.yml@c3520a3e158fabfe383ed34fea9be0c39ad6f5ba
+    with:
+      security: true
+      test: true
+      runtime: bun
+      test-command: 'bun test && for t in tests/*-test.sh; do sh "$t" || exit 1; done'
